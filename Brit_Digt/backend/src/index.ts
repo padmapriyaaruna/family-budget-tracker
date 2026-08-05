@@ -33,6 +33,16 @@ app.use((req, _res, next) => {
 // ── Routes ────────────────────────────────────────────────────────────
 app.use('/api', router);
 
+// Root — friendly landing so the backend URL doesn't look broken
+app.get('/', (_req, res) => {
+  res.json({
+    service: 'Britannia Digi Print — API',
+    status:  'online',
+    version: '2.0.0',
+    docs:    '/api/health',
+  });
+});
+
 // 404 handler
 app.use((_req, res) => {
   res.status(404).json({ success: false, error: 'Route not found' });
