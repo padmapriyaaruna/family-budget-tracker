@@ -14,10 +14,16 @@ services:
         value: "5000"
       - key: DATABASE_URL
         sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
       - key: PDF_OUTPUT_DIR
         value: /tmp/prints
       - key: FRONTEND_URL
         value: https://brit-digi.onrender.com
+      - key: TRACKCOURIER_API_KEY
+        sync: false
 
   # ── Frontend: Next.js Storefront ─────────────────────────────────────
   - type: web

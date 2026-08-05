@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { Product, PricingTier, RazorpayOptions } from '@/types';
 import { createOrder } from '@/lib/api';
+import { useAppDispatch } from '@/store/hooks';
+import { clearCart } from '@/store/cartSlice';
 
 declare global {
   interface Window {
@@ -16,24 +18,29 @@ const RAZORPAY_KEY = process.env.NEXT_PUBLIC_RAZORPAY_KEY ?? 'rzp_test_REPLACE_W
 type CheckoutStep = 'details' | 'payment' | 'success';
 
 export default function CheckoutPage() {
-  const [step, setStep]     = useState<CheckoutStep>('details');
-  const [product, setProduct] = useState<Product | null>(null);
-  const [tier, setTier]     = useState<PricingTier | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [orderId, setOrderId] = useState<string | null>(null);
+  const dispatch   = useAppDispatch();
+  const [step, setStep]         = useState<CheckoutStep>('details');
+  const [product, setProduct]   = useState<Product | null>(null);
+  const [tier, setTier]         = useState<PricingTier | null>(null);
+  const [loading, setLoading]   = useState(false);
+  const [orderId, setOrderId]   = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     customerName:    '',
     customerEmail:   '',
     customerPhone:   '',
+    pincode:         '',
+    city:            '',
+    state:           '',
     shippingAddress: '',
     billingAddress:  '',
     sameAsBilling:   true,
     notes:           '',
   });
 
-  const [errors, setErrors] = useState<Partial<typeof form>>({});
+  const [errors, setErrors]           = useState<Partial<typeof form>>({});
+  const [pincodeLoading, setPincodeLoading] = useState(false);
 
   // Load product & tier from session storage
   useEffect(() => {
@@ -52,6 +59,24 @@ export default function CheckoutPage() {
     return () => { document.body.removeChild(script); };
   }, []);
 
+  // ── India PIN code → City / State auto-fill ───────────────────────────
+  const fetchPinDetails = useCallback(async (pin: string) => {
+    if (pin.length !== 6 || !/^\d{6}$/.test(pin)) return;
+    setPincodeLoading(true);
+    try {
+      const res  = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
+      const data = await res.json();
+      if (Array.isArray(data) && data[0]?.Status === 'Success' && data[0]?.PostOffice?.length > 0) {
+        const po = data[0].PostOffice[0];
+        setForm((prev) => ({ ...prev, city: po.District, state: po.State }));
+      }
+    } catch {
+      // Ignore network errors — fields remain editable manually
+    } finally {
+      setPincodeLoading(false);
+    }
+  }, []);
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
     const checked = (e.target as HTMLInputElement).checked;
@@ -61,6 +86,8 @@ export default function CheckoutPage() {
       ...(name === 'shippingAddress' && form.sameAsBilling ? { billingAddress: value } : {}),
     }));
     setErrors((prev) => ({ ...prev, [name]: undefined }));
+    // Trigger PIN code lookup when 6 digits are entered
+    if (name === 'pincode' && value.length === 6) fetchPinDetails(value);
   };
 
   const validate = (): boolean => {
@@ -121,6 +148,7 @@ export default function CheckoutPage() {
         setStep('success');
         sessionStorage.removeItem('selectedProduct');
         sessionStorage.removeItem('selectedTier');
+        dispatch(clearCart()); // clear Redux cart state
       },
       prefill: {
         name:    form.customerName,
@@ -249,6 +277,49 @@ export default function CheckoutPage() {
                   <p className="text-white/40 text-xs mb-4">
                     Include landmark, area, street — we support detailed Indian addresses.
                   </p>
+
+                  {/* PIN code with auto city/state lookup */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                    <div>
+                      <label className="block text-xs text-white/50 mb-1.5">PIN Code</label>
+                      <div className="relative">
+                        <input
+                          name="pincode"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={form.pincode}
+                          onChange={handleChange}
+                          placeholder="110 001"
+                          className="input-field pr-8"
+                        />
+                        {pincodeLoading && (
+                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 border-2 border-brand-gold border-t-transparent rounded-full animate-spin" />
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-white/50 mb-1.5">City</label>
+                      <input
+                        name="city"
+                        value={form.city}
+                        onChange={handleChange}
+                        placeholder="Auto-filled"
+                        className="input-field"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-white/50 mb-1.5">State</label>
+                      <input
+                        name="state"
+                        value={form.state}
+                        onChange={handleChange}
+                        placeholder="Auto-filled"
+                        className="input-field"
+                      />
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block text-xs text-white/50 mb-1.5">Full Delivery Address *</label>
                     <textarea

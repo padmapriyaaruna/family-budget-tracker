@@ -3,6 +3,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
 import router from './routes';
+import { connectMongo } from './db/mongo';
 
 dotenv.config();
 
@@ -52,6 +53,7 @@ app.listen(PORT, '0.0.0.0', () => {
   │   Environment: ${process.env.NODE_ENV ?? 'development'}              │
   └────────────────────────────────────────────┘
   `);
-});
+  // Connect to MongoDB Atlas (non-blocking — falls back to PG if unavailable)
+  connectMongo();});
 
 export default app;

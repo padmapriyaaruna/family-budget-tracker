@@ -199,3 +199,45 @@ CREATE TRIGGER set_users_updated_at
 CREATE TRIGGER set_orders_updated_at
   BEFORE UPDATE ON orders
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- ============================================================
+-- PHASE 2 ADDITIONS — Hybrid Stack + Auth Upgrade
+-- All statements use IF NOT EXISTS / DO blocks for idempotency
+-- ============================================================
+
+-- Extend product_category ENUM with Phase 2 categories
+DO $$ BEGIN
+  ALTER TYPE product_category ADD VALUE IF NOT EXISTS 'packaging';
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+  ALTER TYPE product_category ADD VALUE IF NOT EXISTS 'apparel';
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- ── Users: add JWT role column for RBAC ──────────────────────────────
+-- Values: 'b2c' (default retail customer), 'b2b' (trade account), 'admin'
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'b2c';
+
+CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+
+-- ── Products: add extended print-specification columns ───────────────
+-- print_sides:          e.g. '4/0' (single-sided CMYK), '4/4' (double-sided)
+-- finishing_technique:  e.g. 'soft_touch_laminate', 'uv_spot', 'emboss', 'foil'
+-- turnaround_days:      production SLA in business days (default 2)
+ALTER TABLE products
+  ADD COLUMN IF NOT EXISTS print_sides         VARCHAR(10)  DEFAULT '4/0';
+
+ALTER TABLE products
+  ADD COLUMN IF NOT EXISTS finishing_technique VARCHAR(100);
+
+ALTER TABLE products
+  ADD COLUMN IF NOT EXISTS turnaround_days     INTEGER      NOT NULL DEFAULT 2;
+
+-- ── Orders: MongoDB canvas_design_id for hybrid storage tracking ─────
+-- When a canvas design is persisted in MongoDB the Atlas document _id
+-- is stored here so the order can be re-linked to its full canvas JSON.
+ALTER TABLE orders
+  ADD COLUMN IF NOT EXISTS mongo_canvas_id TEXT;

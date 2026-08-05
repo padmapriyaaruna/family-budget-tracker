@@ -19,7 +19,8 @@ const nextConfig = {
     ];
   },
   webpack(config) {
-    // Fabric.js requires canvas — mark as external in server context
+    // Fabric.js needs canvas; Three.js needs canvas + webgl — both must be
+    // excluded from the server bundle since they require a real DOM / GPU.
     config.externals = config.externals || [];
     if (Array.isArray(config.externals)) {
       config.externals.push({ canvas: 'canvas' });

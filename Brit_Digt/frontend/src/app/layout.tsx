@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import Navbar from '@/components/Navbar';
+import StoreProvider from '@/store/StoreProvider';
 
 export const metadata: Metadata = {
   title: {
@@ -21,14 +22,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body>
-        <Navbar />
-        <main className="min-h-screen">
-          {children}
-        </main>
-        <footer className="border-t border-white/10 mt-24 py-10 text-center text-white/40 text-sm">
-          <p>© {new Date().getFullYear()} Britannia Digi Print. All rights reserved.</p>
-          <p className="mt-1">Premium Web-to-Print Platform — Crafted with ❤️ in India</p>
-        </footer>
+        <StoreProvider>
+          <Navbar />
+          <main className="min-h-screen">
+            {children}
+          </main>
+          <footer className="border-t border-white/10 mt-24 py-10 text-center text-white/40 text-sm">
+            <p>© {new Date().getFullYear()} Britannia Digi Print. All rights reserved.</p>
+            <p className="mt-1">Premium Web-to-Print Platform — Crafted with ❤️ in India</p>
+          </footer>
+        </StoreProvider>
       </body>
     </html>
   );

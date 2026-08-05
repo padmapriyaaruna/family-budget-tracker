@@ -6,13 +6,16 @@ import Link from 'next/link';
 import PricingTable from '@/components/PricingTable';
 import { MOCK_PRODUCTS, FINISH_LABELS, CATEGORY_LABELS } from '@/lib/products';
 import { Product, PricingTier } from '@/types';
+import { useAppDispatch } from '@/store/hooks';
+import { setCartItem } from '@/store/cartSlice';
 
 export default function ProductPage() {
-  const params  = useParams<{ id: string }>();
-  const router  = useRouter();
-  const [product, setProduct]         = useState<Product | null>(null);
+  const params   = useParams<{ id: string }>();
+  const router   = useRouter();
+  const dispatch = useAppDispatch();
+  const [product, setProduct]           = useState<Product | null>(null);
   const [selectedTier, setSelectedTier] = useState<PricingTier | null>(null);
-  const [loading, setLoading]         = useState(true);
+  const [loading, setLoading]           = useState(true);
 
   useEffect(() => {
     // Fetch from API, fall back to mock data
@@ -56,17 +59,19 @@ export default function ProductPage() {
   }
 
   const handleDesignNow = () => {
-    if (!selectedTier) return;
-    // Store selection in session storage for design studio
+    if (!selectedTier || !product) return;
+    // Persist to both Redux store and sessionStorage for cross-page access
+    dispatch(setCartItem({ product, tier: selectedTier }));
     sessionStorage.setItem('selectedProduct', JSON.stringify(product));
-    sessionStorage.setItem('selectedTier', JSON.stringify(selectedTier));
+    sessionStorage.setItem('selectedTier',   JSON.stringify(selectedTier));
     router.push(`/design-studio/${product.id}`);
   };
 
   const handleAddToCart = () => {
-    if (!selectedTier) return;
+    if (!selectedTier || !product) return;
+    dispatch(setCartItem({ product, tier: selectedTier }));
     sessionStorage.setItem('selectedProduct', JSON.stringify(product));
-    sessionStorage.setItem('selectedTier', JSON.stringify(selectedTier));
+    sessionStorage.setItem('selectedTier',   JSON.stringify(selectedTier));
     router.push('/checkout');
   };
 

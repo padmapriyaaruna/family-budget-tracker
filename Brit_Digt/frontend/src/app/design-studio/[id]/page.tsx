@@ -3,43 +3,49 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { MOCK_PRODUCTS } from '@/lib/products';
 import { Product, GeneratePdfPayload } from '@/types';
 import { generatePdf } from '@/lib/api';
+import { useAppDispatch } from '@/store/hooks';
+import { setCanvasJson, setPdfResult } from '@/store/cartSlice';
+import Editor2D from '@/components/canvas/Editor2D';
 
-// Canvas dimensions
+// Viewer3D uses Three.js / WebGL — dynamically imported to avoid SSR failures
+const Viewer3D = dynamic(() => import('@/components/canvas/Viewer3D'), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full rounded-xl border border-white/10 bg-white/3 flex items-center justify-center" style={{ height: 320 }}>
+      <p className="text-white/30 text-sm">Loading 3D preview…</p>
+    </div>
+  ),
+});
+
 const PX_PER_MM = 3.5;
 
 interface GenerateResult {
-  pdfUrl: string;
+  pdfUrl:   string;
   filename: string;
-  message: string;
+  message:  string;
 }
 
-// Use a loose type for the Fabric canvas instance to avoid import-time SSR issues.
-// We only interact with it after dynamic import on the client.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type FabricCanvas = any;
-
 export default function DesignStudioPage() {
-  const params = useParams<{ id: string }>();
-  const router = useRouter();
+  const params   = useParams<{ id: string }>();
+  const router   = useRouter();
+  const dispatch = useAppDispatch();
 
-  const canvasRef    = useRef<HTMLCanvasElement>(null);
-  const fabricRef    = useRef<FabricCanvas>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Refs that surface canvas state from Editor2D without causing re-renders
+  const getCanvasJsonRef = useRef<(() => object) | null>(null);
+  const canvasElRef      = useRef<HTMLCanvasElement | null>(null);
 
-  const [product, setProduct]           = useState<Product | null>(null);
-  const [loading, setLoading]           = useState(true);
-  const [fabricLoaded, setFabricLoaded] = useState(false);
-  const [generating, setGenerating]     = useState(false);
-  const [result, setResult]             = useState<GenerateResult | null>(null);
-  const [error, setError]               = useState<string | null>(null);
-  const [history, setHistory]           = useState<string[]>([]);
-  const [activeColor, setActiveColor]   = useState('#1a1a2e');
-  const [activeFontSize, setActiveFontSize] = useState(24);
+  const [product, setProduct]       = useState<Product | null>(null);
+  const [loading, setLoading]       = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [result, setResult]         = useState<GenerateResult | null>(null);
+  const [error, setError]           = useState<string | null>(null);
+  const [show3D, setShow3D]         = useState(false);
 
-  // ── Load product ──────────────────────────────────────────────────────
+  // ── Load product (sessionStorage → mock fallback) ─────────────────────
   useEffect(() => {
     const stored = sessionStorage.getItem('selectedProduct');
     if (stored) {
@@ -52,194 +58,77 @@ export default function DesignStudioPage() {
     setLoading(false);
   }, [params.id]);
 
-  // ── Init Fabric.js (client-side only, dynamic import) ─────────────────
-  useEffect(() => {
-    if (!canvasRef.current || !product || typeof window === 'undefined') return;
+  // ── Canvas change → Redux ─────────────────────────────────────────────
+  const handleCanvasUpdate = useCallback(
+    (json: object) => { dispatch(setCanvasJson(json)); },
+    [dispatch]
+  );
 
-    let isMounted = true;
+  // ── Canvas ready → capture getter + element refs ──────────────────────
+  const handleCanvasReady = useCallback(
+    (getJson: () => object, el: HTMLCanvasElement | null) => {
+      getCanvasJsonRef.current = getJson;
+      canvasElRef.current      = el;
+    },
+    []
+  );
 
-    const initFabric = async () => {
-      // Dynamic import avoids SSR canvas issues
-      const { fabric } = await import('fabric');
+  // ── Generate print-ready PDF ──────────────────────────────────────────
+  const handleGenerate = async () => {
+    if (!product || !getCanvasJsonRef.current) return;
+    setGenerating(true);
+    setError(null);
 
-      if (!isMounted || !canvasRef.current) return;
+    try {
+      const canvasJson  = getCanvasJsonRef.current();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const allObjects   = (canvasJson as any).objects ?? [];
+      // Strip guide rectangles — they must not appear in the PDF
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const printObjects = allObjects.filter((obj: any) =>
+        !String(obj.name ?? '').startsWith('__')
+      );
 
       const widthMm  = parseFloat(product.width_mm);
       const heightMm = parseFloat(product.height_mm);
       const bleedMm  = parseFloat(product.bleed_mm);
-      const safeMm   = parseFloat(product.safe_zone_mm ?? '3');
-
-      const displayW = Math.min(widthMm  * PX_PER_MM + bleedMm * PX_PER_MM * 2, 800);
-      const displayH = Math.min(heightMm * PX_PER_MM + bleedMm * PX_PER_MM * 2, 500);
-      const bleedPx  = bleedMm * PX_PER_MM;
-      const safePx   = safeMm  * PX_PER_MM;
-
-      const canvas = new fabric.Canvas(canvasRef.current, {
-        width:           displayW,
-        height:          displayH,
-        backgroundColor: '#ffffff',
-        selection:       true,
-        preserveObjectStacking: true,
-      });
-
-      fabricRef.current = canvas;
-
-      // ── Bleed guide (red dashed) ───────────────────────────────────
-      const bleedRect = new fabric.Rect({
-        left:            bleedPx,
-        top:             bleedPx,
-        width:           displayW - bleedPx * 2,
-        height:          displayH - bleedPx * 2,
-        fill:            'transparent',
-        stroke:          '#FF4444',
-        strokeWidth:     1.5,
-        strokeDashArray: [6, 4],
-        selectable:      false,
-        evented:         false,
-        name:            '__bleed__',
-      });
-
-      // ── Safe zone guide (green dashed) ────────────────────────────
-      const safeRect = new fabric.Rect({
-        left:            bleedPx + safePx,
-        top:             bleedPx + safePx,
-        width:           displayW - (bleedPx + safePx) * 2,
-        height:          displayH - (bleedPx + safePx) * 2,
-        fill:            'transparent',
-        stroke:          '#22C55E',
-        strokeWidth:     1,
-        strokeDashArray: [4, 5],
-        selectable:      false,
-        evented:         false,
-        name:            '__safe__',
-      });
-
-      canvas.add(bleedRect);
-      canvas.add(safeRect);
-
-      // Save undo snapshot on any modification
-      const saveSnapshot = () => {
-        const json = JSON.stringify(canvas.toJSON(['name']));
-        setHistory((prev) => [...prev.slice(-19), json]);
-      };
-      canvas.on('object:modified', saveSnapshot);
-      canvas.on('object:added',    saveSnapshot);
-
-      setFabricLoaded(true);
-    };
-
-    initFabric().catch(console.error);
-
-    return () => {
-      isMounted = false;
-      if (fabricRef.current) {
-        fabricRef.current.dispose();
-        fabricRef.current = null;
-      }
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [product]);
-
-  // ── Add text layer ────────────────────────────────────────────────────
-  const addText = useCallback(async () => {
-    if (!fabricRef.current) return;
-    const { fabric } = await import('fabric');
-    const text = new fabric.IText('Edit this text', {
-      left:       100,
-      top:        100,
-      fontSize:   activeFontSize,
-      fontFamily: 'Arial',
-      fill:       activeColor,
-      editable:   true,
-    });
-    fabricRef.current.add(text);
-    fabricRef.current.setActiveObject(text);
-    fabricRef.current.renderAll();
-  }, [activeColor, activeFontSize]);
-
-  // ── Upload image ──────────────────────────────────────────────────────
-  const handleImageUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !fabricRef.current) return;
-
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      const src = evt.target?.result as string;
-      if (!src) return;
-      const { fabric } = await import('fabric');
-      fabric.Image.fromURL(src, (img) => {
-        img.scaleToWidth(200);
-        fabricRef.current.add(img);
-        fabricRef.current.setActiveObject(img);
-        fabricRef.current.renderAll();
-      });
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  }, []);
-
-  // ── Delete selected ───────────────────────────────────────────────────
-  const deleteSelected = useCallback(() => {
-    if (!fabricRef.current) return;
-    fabricRef.current.getActiveObjects().forEach((obj: FabricCanvas) => {
-      fabricRef.current.remove(obj);
-    });
-    fabricRef.current.discardActiveObject();
-    fabricRef.current.renderAll();
-  }, []);
-
-  // ── Undo ──────────────────────────────────────────────────────────────
-  const undo = useCallback(() => {
-    if (history.length < 2 || !fabricRef.current) return;
-    const prev = history[history.length - 2];
-    fabricRef.current.loadFromJSON(prev, () => {
-      fabricRef.current.renderAll();
-    });
-    setHistory((h) => h.slice(0, -1));
-  }, [history]);
-
-  // ── Save & Generate PDF ───────────────────────────────────────────────
-  const saveAndGenerate = useCallback(async () => {
-    if (!fabricRef.current || !product) return;
-    setGenerating(true);
-    setError(null);
-    setResult(null);
-
-    try {
-      const canvas = fabricRef.current;
-      const fullJson = canvas.toJSON(['name', 'src']);
-
-      // Filter out guide overlays so they don't appear in the PDF
-      const filteredObjects = (fullJson.objects as Array<{ name?: string }>).filter(
-        (obj) => obj.name !== '__bleed__' && obj.name !== '__safe__'
-      );
+      const canvasW  = Math.min(widthMm  * PX_PER_MM + bleedMm * PX_PER_MM * 2, 800);
+      const canvasH  = Math.min(heightMm * PX_PER_MM + bleedMm * PX_PER_MM * 2, 500);
 
       const payload: GeneratePdfPayload = {
         productId:      product.id,
         productName:    product.name,
-        widthMm:        parseFloat(product.width_mm),
-        heightMm:       parseFloat(product.height_mm),
-        bleedMm:        parseFloat(product.bleed_mm),
-        canvasWidthPx:  canvas.getWidth(),
-        canvasHeightPx: canvas.getHeight(),
-        objects:        filteredObjects as GeneratePdfPayload['objects'],
-        background:     fullJson.background as string,
+        widthMm,
+        heightMm,
+        bleedMm,
+        canvasWidthPx:  canvasW,
+        canvasHeightPx: canvasH,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        objects:        printObjects as any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        background:     (canvasJson as any).background ?? '#ffffff',
       };
 
       const res = await generatePdf(payload);
       setResult(res);
+      dispatch(setPdfResult({ pdfUrl: res.pdfUrl, filename: res.filename }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'PDF generation failed');
+      setError(err instanceof Error ? err.message : 'PDF generation failed. Check the backend is running.');
     } finally {
       setGenerating(false);
     }
-  }, [product]);
+  };
 
-  // ── Render ────────────────────────────────────────────────────────────
+  const handleProceedToCheckout = () => {
+    if (!product) return;
+    sessionStorage.setItem('selectedProduct', JSON.stringify(product));
+    router.push('/checkout');
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-2 border-brand-gold border-t-transparent animate-spin" />
+        <div className="w-12 h-12 border-2 border-brand-gold border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -253,179 +142,80 @@ export default function DesignStudioPage() {
     );
   }
 
+  const is3DSupported = ['packaging', 'label', 'business_card', 'flyer'].includes(product.category);
+
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* ── Studio Header ──────────────────────────────────────────────── */}
-      <div className="border-b border-white/10 bg-brand-navy-light/60 backdrop-blur-sm px-4 py-3">
-        <div className="max-w-screen-2xl mx-auto flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
-            <Link href={`/product/${product.id}`} className="text-white/40 hover:text-white transition-colors text-sm">
-              ← Back
-            </Link>
-            <div className="w-px h-4 bg-white/20" />
-            <div>
-              <p className="text-white font-semibold text-sm">{product.name}</p>
-              <p className="text-white/40 text-xs">
-                {product.width_mm}×{product.height_mm}mm · {product.bleed_mm}mm bleed
-              </p>
-            </div>
-          </div>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+      {/* Breadcrumb */}
+      <nav className="flex items-center gap-2 text-sm text-white/40 mb-8">
+        <Link href="/" className="hover:text-white transition-colors">Products</Link>
+        <span>/</span>
+        <Link href={`/product/${product.id}`} className="hover:text-white transition-colors">{product.name}</Link>
+        <span>/</span>
+        <span className="text-brand-gold">Design Studio</span>
+      </nav>
 
-          {/* Legend */}
-          <div className="hidden md:flex items-center gap-4 text-xs text-white/50">
-            <div className="flex items-center gap-1.5">
-              <div className="w-4 h-0 border-t-2 border-dashed border-red-400" />
-              Bleed Line
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
+        {/* ── Canvas / 3D panel ─────────────────────────────────────── */}
+        <div className="xl:col-span-2 space-y-4">
+          <div className="glass-card p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-xl font-display font-bold text-white">Design Your {product.name}</h2>
+              {is3DSupported && (
+                <div className="flex gap-1 p-1 rounded-lg bg-white/5 border border-white/10">
+                  <button onClick={() => setShow3D(false)} className={`px-3 py-1.5 rounded text-xs font-medium transition-all ${!show3D ? 'bg-brand-gold text-brand-navy' : 'text-white/50 hover:text-white'}`}>2D Editor</button>
+                  <button onClick={() => setShow3D(true)}  className={`px-3 py-1.5 rounded text-xs font-medium transition-all ${ show3D ? 'bg-brand-gold text-brand-navy' : 'text-white/50 hover:text-white'}`}>3D Preview</button>
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-1.5">
-              <div className="w-4 h-0 border-t border-dashed border-green-400" />
-              Safe Zone
-            </div>
+            {!show3D && <Editor2D product={product} onUpdate={handleCanvasUpdate} onReady={handleCanvasReady} />}
+            {show3D  && <Viewer3D category={product.category} canvasTexture={canvasElRef.current} widthMm={parseFloat(product.width_mm)} heightMm={parseFloat(product.height_mm)} />}
           </div>
-
-          {/* Save & Generate */}
-          <button
-            id="save-generate-btn"
-            onClick={saveAndGenerate}
-            disabled={generating || !fabricLoaded}
-            className="btn-primary text-sm py-2 px-5 disabled:opacity-50 disabled:cursor-not-allowed min-w-[160px] justify-center"
-          >
-            {generating ? (
-              <span className="flex items-center gap-2">
-                <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                Generating…
-              </span>
-            ) : '🖨️ Save & Generate Print'}
-          </button>
         </div>
-      </div>
 
-      <div className="flex flex-1 flex-col lg:flex-row">
-        {/* ── Left Toolbar ─────────────────────────────────────────────── */}
-        <aside className="w-full lg:w-64 border-b lg:border-b-0 lg:border-r border-white/10 bg-brand-navy/40 p-4 space-y-5">
-          <div>
-            <p className="text-white/40 text-xs uppercase tracking-widest mb-3">Tools</p>
-            <div className="space-y-2">
-              <button id="add-text-btn" onClick={addText} disabled={!fabricLoaded}
-                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-white/5 border border-white/10 hover:border-brand-gold/40 hover:bg-white/8 transition-all text-sm text-white disabled:opacity-40 disabled:cursor-not-allowed">
-                <span className="text-xl font-bold">T</span><span>Add Text Layer</span>
-              </button>
-              <button id="upload-image-btn" onClick={() => fileInputRef.current?.click()} disabled={!fabricLoaded}
-                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-white/5 border border-white/10 hover:border-brand-gold/40 hover:bg-white/8 transition-all text-sm text-white disabled:opacity-40 disabled:cursor-not-allowed">
-                <span className="text-xl">🖼</span><span>Upload Image</span>
-              </button>
-              <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
-              <button id="delete-selected-btn" onClick={deleteSelected} disabled={!fabricLoaded}
-                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-white/5 border border-white/10 hover:border-red-400/40 hover:bg-red-400/5 transition-all text-sm text-white/70 disabled:opacity-40 disabled:cursor-not-allowed">
-                <span className="text-xl">🗑</span><span>Delete Selected</span>
-              </button>
-              <button id="undo-btn" onClick={undo} disabled={!fabricLoaded || history.length < 2}
-                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-white/5 border border-white/10 hover:border-white/20 hover:bg-white/8 transition-all text-sm text-white/70 disabled:opacity-40 disabled:cursor-not-allowed">
-                <span className="text-xl">↩</span><span>Undo</span>
-              </button>
+        {/* ── Sidebar ─────────────────────────────────────────────────── */}
+        <div className="flex flex-col gap-4">
+          {/* Specs */}
+          <div className="glass-card p-5">
+            <h3 className="text-xs font-semibold text-white/50 uppercase tracking-widest mb-4">Product Specs</h3>
+            <div className="space-y-2.5 text-sm">
+              {[{l:'Size',v:`${product.width_mm} × ${product.height_mm} mm`},{l:'Bleed',v:`${product.bleed_mm} mm`},{l:'Finish',v:product.paper_finish.replace('_',' ')},{l:'Weight',v:`${product.paper_gsm} gsm`}].map(({l,v})=>(
+                <div key={l} className="flex justify-between"><span className="text-white/40">{l}</span><span className="text-white capitalize">{v}</span></div>
+              ))}
             </div>
           </div>
 
-          {/* Text properties */}
-          <div>
-            <p className="text-white/40 text-xs uppercase tracking-widest mb-3">Text Properties</p>
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs text-white/50 block mb-1">Font Size: {activeFontSize}pt</label>
-                <input type="range" min={8} max={120} value={activeFontSize}
-                  onChange={(e) => setActiveFontSize(Number(e.target.value))}
-                  className="w-full accent-brand-gold" />
-              </div>
-              <div>
-                <label className="text-xs text-white/50 block mb-1">Text Color</label>
-                <input type="color" value={activeColor} onChange={(e) => setActiveColor(e.target.value)}
-                  className="w-full h-9 rounded-lg border border-white/10 bg-transparent cursor-pointer" />
-              </div>
-            </div>
+          {/* Generate PDF */}
+          <div className="glass-card p-5">
+            <h3 className="text-xs font-semibold text-white/50 uppercase tracking-widest mb-2">Print-Ready PDF</h3>
+            <p className="text-xs text-white/40 mb-4 leading-relaxed">Generates a CMYK PDF with {product.bleed_mm}mm bleed and safe-zone guides.</p>
+            <button onClick={handleGenerate} disabled={generating} className="btn-primary w-full text-sm py-3 disabled:opacity-60">
+              {generating ? <span className="flex items-center justify-center gap-2"><span className="w-4 h-4 border-2 border-brand-navy border-t-transparent rounded-full animate-spin"/>Generating…</span> : '🖨️ Generate Print PDF'}
+            </button>
+            {error && <p className="text-red-400 text-xs mt-3 leading-relaxed">{error}</p>}
           </div>
 
-          {/* Canvas info */}
-          <div className="glass-card p-4 text-xs text-white/40 space-y-1">
-            <p className="font-semibold text-white/60">Canvas Info</p>
-            <p>Product: {product.width_mm}×{product.height_mm}mm</p>
-            <p>With bleed: {parseFloat(product.width_mm) + parseFloat(product.bleed_mm) * 2}×{parseFloat(product.height_mm) + parseFloat(product.bleed_mm) * 2}mm</p>
-            <p>Target: 300dpi · CMYK PDF/X</p>
-          </div>
-        </aside>
-
-        {/* ── Canvas Area ──────────────────────────────────────────────── */}
-        <main className="flex-1 flex flex-col items-center justify-center p-6 bg-[#1a1a2e]/50 min-h-[500px] relative">
-          {!fabricLoaded && (
-            <div className="absolute flex flex-col items-center gap-3">
-              <div className="w-10 h-10 rounded-full border-2 border-brand-gold border-t-transparent animate-spin" />
-              <p className="text-white/40 text-sm">Loading canvas…</p>
-            </div>
-          )}
-          <div
-            className={`relative shadow-2xl transition-opacity duration-500 ${fabricLoaded ? 'opacity-100' : 'opacity-0'}`}
-            style={{ border: '1px solid rgba(255,255,255,0.15)', borderRadius: '4px' }}
-          >
-            <canvas ref={canvasRef} />
-          </div>
-          <p className="mt-4 text-white/30 text-xs text-center">
-            Click to select · Double-click text to edit · Drag to move
-          </p>
-        </main>
-
-        {/* ── Right Output Panel ───────────────────────────────────────── */}
-        <aside className="w-full lg:w-64 border-t lg:border-t-0 lg:border-l border-white/10 bg-brand-navy/40 p-4 space-y-4">
-          <p className="text-white/40 text-xs uppercase tracking-widest">PDF Output</p>
-
-          {!result && !error && !generating && (
-            <div className="glass-card p-4 text-center text-white/40 text-sm">
-              <div className="text-3xl mb-2">📄</div>
-              <p>Click &ldquo;Save &amp; Generate Print&rdquo; to produce your print-ready PDF/X file.</p>
-            </div>
-          )}
-
-          {generating && (
-            <div className="glass-card p-4 text-center">
-              <div className="w-8 h-8 rounded-full border-2 border-brand-gold border-t-transparent animate-spin mx-auto mb-3" />
-              <p className="text-white/60 text-sm">Generating PDF/X with 3mm bleed…</p>
-            </div>
-          )}
-
-          {error && (
-            <div className="glass-card p-4 bg-red-500/10 border-red-400/30 text-red-300 text-sm">
-              <p className="font-semibold mb-1">⚠️ Error</p>
-              <p className="text-xs opacity-80">{error}</p>
-            </div>
-          )}
-
+          {/* Result */}
           {result && (
-            <div className="glass-card p-4 bg-emerald-500/10 border-emerald-400/20 space-y-3">
-              <div className="flex items-center gap-2 text-emerald-400">
-                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                </svg>
-                <span className="font-semibold text-sm">PDF Ready!</span>
-              </div>
-              <p className="text-white/50 text-xs">{result.message}</p>
-              <a href={result.pdfUrl} download={result.filename} target="_blank" rel="noreferrer"
-                id="download-pdf-btn" className="btn-primary w-full text-sm py-2.5 justify-center">
-                ⬇️ Download PDF
-              </a>
-              <button onClick={() => router.push('/checkout')} className="btn-secondary w-full text-sm py-2.5">
-                → Proceed to Checkout
-              </button>
+            <div className="glass-card p-5 border border-emerald-500/25">
+              <div className="flex items-center gap-2 mb-2"><span className="text-emerald-400 text-lg">✓</span><h3 className="text-sm font-semibold text-white">PDF Ready</h3></div>
+              <p className="text-xs text-white/40 mb-4">{result.message}</p>
+              <a href={result.pdfUrl} download={result.filename} className="btn-secondary w-full text-sm py-2.5 text-center block mb-3">↓ Download PDF</a>
+              <button onClick={handleProceedToCheckout} className="btn-primary w-full text-sm py-2.5">Proceed to Checkout →</button>
             </div>
           )}
 
-          <div className="text-xs text-white/30 space-y-1 pt-2">
-            <p>💡 Keep content inside the <span className="text-green-400/70">green safe zone</span></p>
-            <p>💡 Extend backgrounds to the <span className="text-red-400/70">red bleed line</span></p>
-            <p>💡 Use 300dpi images for best quality</p>
+          {/* Tips */}
+          <div className="glass-card p-5 text-xs text-white/35 space-y-2">
+            <p className="font-semibold text-white/50 mb-2">Tips</p>
+            <p>Keep important content inside the green safe zone.</p>
+            <p>Extend backgrounds to the red bleed edge to avoid white borders.</p>
+            <p>Use minimum 300 DPI images for sharp print results.</p>
           </div>
-        </aside>
+        </div>
       </div>
     </div>
   );
 }
+
+
