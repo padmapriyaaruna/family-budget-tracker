@@ -75,7 +75,7 @@ export async function getCanvasDesign(orderId: string): Promise<object | null> {
 
   try {
     const doc = await CanvasDesign.findOne({ orderId }).lean();
-    return doc ? (doc as { canvasJson: object }).canvasJson : null;
+    return doc ? (doc as unknown as { canvasJson: object }).canvasJson : null;
   } catch {
     return null;
   }
