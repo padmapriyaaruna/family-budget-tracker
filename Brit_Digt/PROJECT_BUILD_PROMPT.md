@@ -17,6 +17,485 @@ The platform is intended for the Indian market, dispatching from Mumbai, serving
 ### Backend
 - Runtime: Node.js with TypeScript
 - Framework: Express.js
+- Databases (Hybrid Approach):
+  - **PostgreSQL** on Neon DB (serverless cloud Postgres) — for structured relational data: users, products, orders, pricing
+  - **MongoDB Atlas** (free tier) — for unstructured, deeply nested canvas design JSON payloads, linked to PostgreSQL order UUIDs. Keeps relational tables clean. Falls back gracefully to the PostgreSQL `canvas_json` column if MongoDB is unavailable.
+- PDF generation: PDFKit library
+- PDF preflighting: Ghostscript CLI (optional — service degrades gracefully if not installed)
+- ORM / DB access: Raw SQL using the `pg` library for PostgreSQL; Mongoose ODM for MongoDB
+- Authentication: JSON Web Tokens (JWT) with role-based access control (RBAC) supporting three roles: `b2c` (retail customer), `b2b` (trade account), and `admin`
+- Unique ID generation: `uuid` library (v4 UUIDs everywhere)
+
+### Frontend
+- Framework: Next.js 14 with the App Router
+- Language: TypeScript
+- State management: Redux Toolkit with a typed cart slice, wrapped in a client-side `StoreProvider`
+- Styling: Tailwind CSS with a fully custom design system
+- 2D Design Canvas: Fabric.js version 5 — dynamically imported to avoid SSR failures. Supports `b2c` (fully unlocked free-form) and `b2b` (brand-locked template) modes
+- 3D Visualization: Three.js with WebGL for realistic product previews. Uses Level of Detail (LOD) — high-poly mesh when camera is close, low-poly when zoomed out to prevent mobile GPU crashes. The live Fabric.js canvas element is bridged directly as a WebGL CanvasTexture so design changes reflect in 3D instantly
+- HTTP client: Axios and native fetch
+- Fonts: Inter (body) and Playfair Display (headings), loaded from Google Fonts
+- Payment: Razorpay (loaded via CDN script tag, not npm)
+- Logistics: TrackCourier.io free-tier API for shipment tracking; Delhivery for AWB generation (mock implementation with TODO for real integration)
+
+### Infrastructure and Deployment
+- Containerisation: Docker with multi-stage builds for both backend and frontend
+- Local orchestration: Docker Compose
+- Cloud deployment: Render.com (both services on the free plan)
+- Database: Neon DB (PostgreSQL, serverless) + MongoDB Atlas (free tier)
+- Environment variables: managed through `.env` files locally and Render's dashboard in production
+
+---
+
+## Project Folder Structure
+
+The entire project lives inside a single root folder. The root contains two main sub-folders — `backend` and `frontend` — plus the shared infrastructure files. Do not place any code at the root level except for Docker and deployment config.
+
+```
+/                        ← project root
+├── docker-compose.yml
+├── render.yaml
+├── backend/
+│   ├── Dockerfile
+│   ├── package.json
+│   ├── tsconfig.json
+│   └── src/
+│       ├── index.ts
+│       ├── controllers/
+│       │   ├── orderController.ts
+│       │   ├── pdfController.ts
+│       │   └── productController.ts
+│       ├── db/
+│       │   ├── connection.ts       ← PostgreSQL pool
+│       │   ├── mongo.ts            ← MongoDB Atlas connection + CanvasDesign model
+│       │   ├── migrate.ts
+│       │   └── schema.sql
+│       ├── middleware/
+│       │   └── auth.ts             ← JWT authentication + RBAC middleware
+│       ├── routes/
+│       │   ├── index.ts
+│       │   └── logistics.ts        ← AWB generation, tracking proxy, webhook listener
+│       └── services/
+│           ├── pdfService.ts
+│           └── preflightService.ts ← Ghostscript-based PDF preflight
+└── frontend/
+    ├── Dockerfile
+    ├── next.config.js
+    ├── next-env.d.ts
+    ├── package.json
+    ├── postcss.config.js
+    ├── tailwind.config.ts
+    ├── tsconfig.json
+    ├── vercel.json
+    ├── public/          ← empty folder, must exist
+    └── src/
+        ├── app/
+        │   ├── globals.css
+        │   ├── layout.tsx           ← wrapped in Redux StoreProvider
+        │   ├── page.tsx
+        │   ├── checkout/
+        │   │   └── page.tsx         ← PIN code auto-fill, Redux clearCart on success
+        │   ├── design-studio/
+        │   │   └── [id]/
+        │   │       └── page.tsx     ← uses Editor2D + Viewer3D, dispatches to Redux
+        │   └── product/
+        │       └── [id]/
+        │           └── page.tsx
+        ├── components/
+        │   ├── canvas/
+        │   │   ├── Editor2D.tsx     ← Fabric.js canvas component (b2c/b2b modes)
+        │   │   └── Viewer3D.tsx     ← Three.js WebGL 3D preview with LOD
+        │   ├── Navbar.tsx
+        │   ├── PricingTable.tsx
+        │   └── ProductCard.tsx
+        ├── store/
+        │   ├── index.ts             ← Redux configureStore
+        │   ├── cartSlice.ts         ← cart state: item, canvasJson, pdfUrl
+        │   ├── hooks.ts             ← typed useAppDispatch / useAppSelector
+        │   └── StoreProvider.tsx    ← client-side Redux Provider wrapper
+        ├── lib/
+        │   ├── api.ts
+        │   └── products.ts
+        └── types/
+            └── index.ts
+```
+
+---
+
+## Backend — Detailed Specification
+
+### Package Configuration (backend/package.json)
+- Project name: `britannia-digi-print-backend`
+- Scripts: `dev` (ts-node-dev with respawn and transpile-only), `build` (tsc), `start` (node dist/index.js), `migrate` (ts-node migration)
+- Runtime dependencies: `express`, `cors`, `dotenv`, `pg`, `pdfkit`, `uuid`, `mongoose`, `jsonwebtoken`
+- Dev dependencies: TypeScript, ts-node, ts-node-dev, `@types` for all runtime deps including `@types/jsonwebtoken`
+
+### TypeScript Config (backend/tsconfig.json)
+- Target: ES2020, module: CommonJS
+- `outDir` is `./dist`, `rootDir` is `./src`
+- Enable `esModuleInterop`, `strict`, `skipLibCheck`, `resolveJsonModule`
+
+### Database Connection (backend/src/db/connection.ts)
+- Use the `pg` Pool class connected to Neon DB via `DATABASE_URL`
+- Throw an error at startup if `DATABASE_URL` is not set
+- Enable SSL with `rejectUnauthorized: true`
+- Pool: max 10 connections, idle timeout 30s, connection timeout 10s
+- Export a named `query` helper that logs the first 80 chars of SQL, duration, and row count
+
+### MongoDB Connection (backend/src/db/mongo.ts)
+- Read `MONGODB_URI` from the environment. If not set, log a warning and skip — the system continues using the PostgreSQL `canvas_json` column as a fallback
+- Define a Mongoose schema called `canvas_designs` with fields: `orderId` (String, indexed), `productId` (String), `canvasJson` (Mixed), `version` (Number, default 1), plus timestamps
+- Export `connectMongo()` — call this after the Express server starts. It is non-fatal: if Atlas is unreachable, log the error and continue
+- Export `saveCanvasDesign(orderId, productId, canvasJson)` — upserts by orderId, returns the MongoDB `_id` string or null if Mongo is unavailable
+- Export `getCanvasDesign(orderId)` — returns the `canvasJson` object or null. When casting the `lean()` result to a typed shape, always cast through `unknown` first (e.g. `(doc as unknown as { canvasJson: object })`) to satisfy TypeScript's strict overlap check
+
+### JWT Authentication Middleware (backend/src/middleware/auth.ts)
+- Read `JWT_SECRET` from the environment. If not set, warn loudly and use a dev fallback — never let this reach production without being set
+- Define a `UserRole` type union: `'b2c' | 'b2b' | 'admin'`
+- Define a `JwtPayload` interface with `userId`, `email`, and `role`
+- Augment the Express `Request` type globally to add an optional `user: JwtPayload` field
+- Export `authenticate` middleware: extracts the Bearer token from the `Authorization` header, verifies it, and attaches the decoded payload to `req.user`. Returns 401 if the header is missing or the token is invalid
+- Export `requireRole(...roles)` middleware factory: checks `req.user.role` against the allowed roles. Returns 401 if unauthenticated, 403 if the role is not in the allowed list
+- Export `signToken(payload)` helper: signs a JWT with 7-day expiry — use this in login/OAuth callback controllers
+- Export `decodeToken(token)` helper: decodes without throwing, returns null on failure — use this for optional auth
+
+### Preflight Service (backend/src/services/preflightService.ts)
+This service validates generated PDFs before they go to press. It is designed to degrade gracefully — if Ghostscript is not installed, it returns a warning instead of throwing.
+
+Export `preflightPdf(pdfPath, options)` — an async function that:
+- Checks the file exists first; if not, returns a failed result with an error
+- Runs Ghostscript with the `nullpage` device (parses the PDF without rendering anything, zero output files). The command is `gs -dNODISPLAY -dNOPAUSE -dBATCH -dQUIET -sDEVICE=nullpage <filepath>`
+- Scans the combined stdout+stderr output for known warning patterns: the word "error" (structural PDF issue), "devicergb" (RGB assets in a CMYK workflow), "lowres" or "resolution below" (raster images under the minimum DPI threshold), and "font not found" (unembedded fonts)
+- Each pattern found adds a human-readable warning message to the result
+- If Ghostscript is not installed (ENOENT error), adds an informational warning explaining how to install it
+- Only marks `passed: false` on hard errors (file not found, or explicit structural parse errors); warnings still pass so the workflow is not blocked
+- Returns a `PreflightResult` object with: `passed`, `warnings`, `errors`, and an `info` block containing estimated page count, color spaces, whether bleed is present, estimated DPI, and whether Ghostscript was found
+
+Export `quickPreflight(pdfPath)` — a synchronous check that validates the file has a `.pdf` extension, exists on disk, is at least 100 bytes in size, and is under 500 MB. Use this as a fast guard at upload time before spawning Ghostscript.
+
+### Logistics Routes (backend/src/routes/logistics.ts)
+Mount this router at `/api/logistics` in the main routes file.
+
+**POST /api/logistics/webhook**: Receives push events from Delhivery or TrackCourier.io. Accepts `awb` and `status` in the request body. Maps courier status strings (like `in_transit`, `out_for_delivery`, `delivered`, `rto_initiated`) to the internal `order_status` enum. Finds the matching order by searching the `notes` column for the pattern `AWB:<number>` using a case-insensitive LIKE query. Updates the order status. If the courier status is not in the mapping, acknowledges the webhook without updating the database (idempotent). Register this URL in your courier dashboard as the webhook endpoint.
+
+**GET /api/logistics/track/:awb**: Proxies a tracking request to the TrackCourier.io API. Reads `TRACKCOURIER_API_KEY` from the environment and passes it as a header. Validates the AWB format before making the external request. Sets an 8-second abort timeout. Returns the API response directly.
+
+**POST /api/logistics/awb**: Generates an Air Waybill for a confirmed order. Looks up the order by ID and checks it is in `payment_confirmed` state. Generates a mock AWB string (`BDP<timestamp>`) and stores it in the order's notes field as `AWB:<number>`, then advances the status to `dispatched`. Includes a clear TODO comment for replacing the mock with a real Delhivery API call.
+
+### Database Schema (backend/src/db/schema.sql)
+This is a PostgreSQL schema. The migration script reads this file and executes it all at once. Use `IF NOT EXISTS` on all create statements so it is safe to re-run.
+
+Enable the `uuid-ossp` and `pgcrypto` extensions.
+
+Create three PostgreSQL ENUM types:
+1. `product_category` — values: business_card, flyer, label, poster, brochure, packaging, apparel (packaging and apparel added in Phase 2)
+2. `order_status` — values: pending, payment_confirmed, in_production, dispatched, delivered, cancelled
+3. `paper_finish` — values: matte, gloss, soft_touch, uncoated
+
+Create four core tables:
+
+**users table**: UUID primary key, name (VARCHAR 255), email (VARCHAR 320, unique), password_hash (TEXT), phone (VARCHAR 15), address (TEXT — not VARCHAR, for long Indian landmark addresses), city (VARCHAR 100), state (VARCHAR 100), pincode (VARCHAR 10), gstin (VARCHAR 15 for B2B), role (VARCHAR 20, default `b2c` — for JWT RBAC), created_at and updated_at. Index on email and role columns.
+
+**products table**: UUID primary key, name (VARCHAR 255), category (enum), description (TEXT), base_price (NUMERIC 10,2), width_mm and height_mm (NUMERIC 8,2), bleed_mm (default 3.0), safe_zone_mm (default 3.0), paper_finish (enum, default matte), paper_gsm (INTEGER, default 350), min_quantity (default 50), print_sides (VARCHAR 10, default `4/0` — e.g. single-sided CMYK), finishing_technique (VARCHAR 100 — e.g. soft_touch_laminate, uv_spot, emboss), turnaround_days (INTEGER, default 2), thumbnail_url (TEXT), is_active (BOOLEAN), created_at.
+
+Seed the products table with six products using `ON CONFLICT DO NOTHING`: Standard Business Card (85×55mm matte 350gsm ₹299), Gloss Business Card (85×55mm gloss 350gsm ₹349), A5 Flyer (148×210mm gloss 130gsm ₹599), A4 Flyer (210×297mm gloss 130gsm ₹899), Round Label 50mm (50×50mm gloss 90gsm ₹199), Rectangle Label 90×55mm (90×55mm matte 90gsm ₹249).
+
+**orders table**: UUID primary key, user_id (FK to users, nullable), product_id (FK to products), quantity (positive integer), unit_price and total_price (NUMERIC 10,2), shipping_address (TEXT), billing_address (TEXT), customer_name, customer_email, customer_phone, canvas_json (JSONB — fallback storage when MongoDB is unavailable), pdf_path, pdf_url, razorpay_order_id, razorpay_payment_id, status (enum, default pending), mongo_canvas_id (TEXT — stores the MongoDB Atlas `_id` of the canvas design document when Mongo is available), notes (TEXT for special instructions and AWB storage), created_at, updated_at. Indexes on user_id, status, and created_at descending.
+
+**pricing_tiers table**: UUID primary key, product_id (FK with CASCADE delete), quantity (INTEGER), unit_price (NUMERIC 10,2), total_price (generated stored column = quantity × unit_price). Unique constraint on (product_id, quantity).
+
+Seed pricing tiers: Business cards at 100/250/500/1000 pcs. Flyers at 50/100/250/500 pcs. Labels at 250/500/1000/2500 pcs.
+
+Create an `update_updated_at_column` trigger function and apply it as a BEFORE UPDATE trigger on users and orders tables.
+
+The `packaging` and `apparel` ENUM values are added using `ALTER TYPE ... ADD VALUE IF NOT EXISTS` inside a `DO $$ BEGIN ... EXCEPTION WHEN duplicate_object THEN NULL; END $$` block so the migration is safe to re-run.
+
+### Migration Script (backend/src/db/migrate.ts)
+Read schema.sql from the same directory, connect a pool client, execute all SQL in one query, log success, release the client and end the pool. Exit with code 1 on failure.
+
+### Main Server Entry (backend/src/index.ts)
+- Load dotenv, read PORT (default 5000)
+- CORS: in development allow any localhost port via regex; in production restrict to the `FRONTEND_URL` env var
+- JSON body limit: 50mb (for base64 image payloads from the design studio)
+- Request logger middleware
+- Add a root GET `/` route that returns a JSON response with `{ service, status: "online", version, docs }` — this prevents the backend URL from returning a 404 when visited directly in a browser
+- Mount all API routes under `/api`
+- 404 handler returning `{ success: false, error: 'Route not found' }`
+- Global error handler returning 500
+- Listen on `0.0.0.0` so Docker can reach it
+- After the server starts listening, call `connectMongo()` — this is non-blocking and non-fatal
+
+### API Routes (backend/src/routes/index.ts)
+All routes are under `/api`. The routes file also imports and mounts the logistics router and the preflight endpoint.
+
+- `GET /health` — returns `{ status: 'ok', service, timestamp }`
+- `GET /products` — list all active products with pricing tiers
+- `GET /products/:id` — single product; validates UUID format first
+- `POST /orders` — create order
+- `GET /orders/:id` — get order
+- `PATCH /orders/:id/status` — update order status
+- `POST /generate-pdf` — generate print-ready PDF
+- `GET /pdfs/:filename` — serve PDF file download; sanitize filename with `path.basename` to prevent path traversal
+- `POST /preflight` — run Ghostscript preflight on a PDF path; calls `quickPreflight` first, then `preflightPdf`
+- `use /logistics` — mount the logistics router
+
+### Product Controller (backend/src/controllers/productController.ts)
+**listProducts**: LEFT JOIN products with pricing_tiers, aggregate tiers with `json_agg` and `FILTER (WHERE pt.id IS NOT NULL)`, order by quantity, `COALESCE` to empty array. Return `{ success: true, data: rows }`.
+
+**getProduct**: Same query but filtered by ID. Validate UUID regex before querying — return 404 immediately for non-UUID IDs like mock product IDs.
+
+### Order Controller (backend/src/controllers/orderController.ts)
+**createOrder**: Accept productId, quantity, customerName, customerEmail, optional customerPhone, shippingAddress, billingAddress, optional canvasJson, optional razorpayOrderId, optional notes. Validate required fields. Join product with matching pricing tier; fall back to base_price if no exact tier match. Generate UUID, insert to orders. Return 201 with orderId, totalPrice, unitPrice, status.
+
+**getOrder**: Join with products table to return product_name, category, width_mm, height_mm. Return 404 if not found.
+
+**updateOrderStatus**: Accept status and optional razorpayPaymentId. Use `COALESCE` so existing payment ID is preserved if not provided.
+
+### PDF Controller (backend/src/controllers/pdfController.ts)
+Accept productId, optional widthMm/heightMm/bleedMm, canvasWidthPx, canvasHeightPx, objects array. If dimensions are missing and productId is a valid UUID, look them up from the database. Apply safe defaults. Call `generatePrintPdf` service. Return `{ success: true, data: { pdfUrl, filename, message } }`.
+
+### PDF Service (backend/src/services/pdfService.ts)
+Defines interfaces for three canvas object types: text (textbox/i-text/text), image, and rect. Defines exported `CanvasPayload` and `PdfResult` interfaces.
+
+Helper functions: `mmToPt(mm)` multiplies by 2.8346. `hexToRgb(hex)` parses hex to normalized 0–1 RGB. `canvasToPdfCoords(...)` maps canvas pixels proportionally to PDF points.
+
+`generatePrintPdf` is async and returns a Promise. It creates a PDFDocument sized to product dimensions plus bleed on all four sides, fills the background, renders all canvas objects (rect fills, text with scaled font size, images decoded from base64), then draws red dashed bleed guides and green dashed safe zone guides. Resolves when the write stream finishes.
+
+---
+
+## Backend Docker Setup
+
+### backend/Dockerfile
+Multi-stage build. Builder stage: copy package files, `npm ci`, copy source, `npm run build`. Runner stage: create non-root user `expressjs` (uid 1001), install production deps only, copy compiled `dist`, create `/tmp/prints` with correct ownership, expose 5000, healthcheck on `/api/health`.
+
+---
+
+## Frontend — Detailed Specification
+
+### Package Configuration (frontend/package.json)
+- Dependencies: `next` 14.2.5, `react` v18, `react-dom` v18, `@reduxjs/toolkit`, `react-redux`, `fabric` v5, `three` (Three.js), `axios`
+- Dev dependencies: TypeScript, all `@types` packages including `@types/three`, tailwindcss, eslint, autoprefixer, postcss
+
+### Next.js Config (frontend/next.config.js)
+- React strict mode, standalone output
+- Allowed image domains: localhost:5000, `*.neon.tech`
+- URL rewrite: `/api/:path*` proxies to the backend URL from `NEXT_PUBLIC_API_URL`
+- Webpack: mark `canvas` as an external to prevent Fabric.js and Three.js from failing during server-side rendering
+
+### Tailwind Config (frontend/tailwind.config.ts)
+Custom brand color namespace (navy, gold, cream etc.), custom font families (Inter, Playfair Display, JetBrains Mono), custom gradients, shadows, and animations (fade-up, fade-in, shimmer, pulse-gold with corresponding keyframes).
+
+### Global CSS (frontend/src/app/globals.css)
+Google Fonts import, Tailwind layers, CSS custom properties for brand colors. Body uses navy gradient background. Custom scrollbar. Component classes: `.text-gold-gradient`, `.glass-card`, `.gold-divider`, `.btn-primary`, `.btn-secondary`, `.input-field`, `.section-heading`. Animation delay utilities.
+
+### Redux Store (frontend/src/store/)
+The store manages cart state across the entire app.
+
+**cartSlice.ts**: Defines a `CartState` with: `item` (containing the selected Product and PricingTier), `canvasJson` (the serialised Fabric.js canvas state), `pdfUrl`, and `pdfFilename`. Reducers: `setCartItem`, `updateTier`, `setCanvasJson`, `setPdfResult`, and `clearCart` (called after successful Razorpay payment to reset state).
+
+**index.ts**: Creates the Redux store with `configureStore`, exporting `RootState` and `AppDispatch` types.
+
+**hooks.ts**: Exports typed `useAppDispatch` and `useAppSelector` hooks — always use these instead of the plain Redux hooks throughout the app.
+
+**StoreProvider.tsx**: A client component (`'use client'`) that wraps children in the Redux `Provider`. Import this in the root layout so the entire app has access to the store.
+
+### TypeScript Types (frontend/src/types/index.ts)
+`PricingTier`, `Product`, `Order`, `CreateOrderPayload`, `GeneratePdfPayload`, `CanvasObject`, `CanvasObjectType`. Also declares the Razorpay global on `window` with a `RazorpayOptions` interface.
+
+### API Client (frontend/src/lib/api.ts)
+Reads `NEXT_PUBLIC_API_URL` and appends `/api`, or falls back to `/api`. Private `apiFetch` generic helper. Exports `fetchProducts`, `fetchProduct`, `createOrder`, `generatePdf`.
+
+### Static Product Catalog (frontend/src/lib/products.ts)
+`MOCK_PRODUCTS` array as offline fallback matching the six seeded DB products. Also exports `CATEGORY_LABELS` and `FINISH_LABELS` record maps.
+
+---
+
+## Frontend Pages
+
+### Root Layout (frontend/src/app/layout.tsx)
+Sets global metadata (title template, description, keywords, OpenGraph). Wraps everything in `StoreProvider` so Redux is available throughout the app. Renders Navbar, main content, and footer.
+
+### Home Page (frontend/src/app/page.tsx)
+Hero section, product catalog (from MOCK_PRODUCTS), features section. The layout and content are unchanged from Phase 1.
+
+### Product Detail Page (frontend/src/app/product/[id]/page.tsx)
+Unchanged from Phase 1. Fetches from API, falls back to mocks. Two-column layout with product visual and pricing table. "Design Now" and "Add to Cart" buttons store selections in sessionStorage and navigate to the appropriate page.
+
+### Design Studio Page (frontend/src/app/design-studio/[id]/page.tsx)
+A client component that uses the new `Editor2D` and `Viewer3D` components.
+
+**Product loading**: Checks sessionStorage first, then falls back to mock products.
+
+**Canvas state**: Instead of managing the Fabric.js canvas directly in the page, the page now holds two refs — `getCanvasJsonRef` (a function ref that calls `canvas.toJSON()`) and `canvasElRef` (a ref to the raw HTMLCanvasElement). These are populated by the `onReady` callback from `Editor2D`.
+
+**Redux integration**: `handleCanvasUpdate` dispatches `setCanvasJson` to the Redux store whenever the canvas changes. `handleGenerate` calls the PDF API, then dispatches `setPdfResult`.
+
+**2D / 3D toggle**: A toggle button switches between the `Editor2D` canvas and the `Viewer3D` preview. The toggle is only shown for products in categories that support 3D (packaging, label, business_card, flyer).
+
+**3D texture bridge**: When Viewer3D is shown, `canvasElRef.current` (the live HTMLCanvasElement from Fabric.js) is passed directly to Viewer3D as the `canvasTexture` prop. Three.js creates a `CanvasTexture` from it and sets `needsUpdate = true` every animation frame, so design changes appear on the 3D model in real time.
+
+**Sidebar**: Shows product specs, a generate PDF button with loading state, and on success shows a download link and a "Proceed to Checkout" button.
+
+### Checkout Page (frontend/src/app/checkout/page.tsx)
+A three-step client component (details → payment → success). Uses Redux `useAppDispatch` to call `clearCart` after successful payment.
+
+**PIN code auto-fill**: The form has a dedicated PIN code input field. Whenever the user types a 6-digit number, a `fetchPinDetails` function fires automatically. It calls `https://api.postalpincode.in/pincode/<pin>` (a free public API, no key required). On success it extracts the `District` as city and `State` as state and fills those fields automatically. While the lookup is in progress a small spinner shows inside the PIN input. Both fields remain editable manually if the auto-fill result is wrong.
+
+**Redux clearCart**: In the Razorpay payment handler, after the payment succeeds and the success step is shown, `dispatch(clearCart())` is called to reset the Redux cart state.
+
+---
+
+## Frontend Canvas Components
+
+### Editor2D (frontend/src/components/canvas/Editor2D.tsx)
+A reusable Fabric.js canvas component that encapsulates all canvas logic.
+
+**Props**: `product` (determines dimensions), `mode` (`'b2c'` or `'b2b'`), `onUpdate` (called with the canvas JSON on every change), `onReady` (called once when Fabric is ready, provides a `getJson` getter function and the raw HTMLCanvasElement).
+
+**Initialisation**: Dynamically imports Fabric.js on the client only. Calculates canvas display dimensions from product mm values × 3.5 px/mm, capped at 800×500. Creates bleed guide (red dashed, named `__bleed__`) and safe zone guide (green dashed, named `__safe__`) as non-selectable, non-evented rect objects. Calls `onReady` with the getter and canvas element when done.
+
+**B2B mode**: Registers a `selection:created` listener that discards any selection of objects whose names start with `__brand__`, locking brand template elements.
+
+**Undo history**: Listens to `object:added`, `object:modified`, `object:removed` and keeps a rolling 20-entry history stack.
+
+**Toolbar actions**:
+- Add Text: creates an `IText` object positioned inside the safe zone at the current active color and font size
+- Upload Image: reads file as a data URL, creates a Fabric Image, scales it to fit within the printable area, centres it
+- Add Shape: adds a rounded `Rect` with gold stroke and transparent fill
+- Delete Selected: removes the active object, but never removes guide objects (names starting with `__`)
+- Undo: pops the last history entry and loads the previous state
+- Color picker: changes the active color AND updates the selected text object's fill immediately
+- Font size number input: changes the active size AND updates the selected text object's fontSize immediately
+
+**B2B mode badge**: Shows an amber banner below the canvas when mode is `'b2b'` explaining that brand elements are locked.
+
+### Viewer3D (frontend/src/components/canvas/Viewer3D.tsx)
+A Three.js WebGL component that shows a realistic 3D preview of the print product.
+
+**Props**: `category` (determines geometry), `canvasTexture` (optional HTMLCanvasElement from Editor2D used as a live texture), `widthMm`, `heightMm`.
+
+**Initialisation**: Dynamically imports Three.js on the client only. Creates a WebGLRenderer with antialiasing and alpha. Sets up a PerspectiveCamera at (0, 0, 3.5). Adds ambient light, a directional key light with shadows, and a rim light in brand gold to give depth.
+
+**Texture**: If `canvasTexture` is provided, creates a `CanvasTexture` from it. Otherwise generates a placeholder canvas with a brand gold checkerboard pattern and "Your Design / 3D Preview" text. Sets `anisotropy` to the maximum supported value for sharper rendering.
+
+**Geometry and LOD**: For `packaging` category, creates a `BoxGeometry` with the design texture mapped to the front and right faces. For all other categories, creates a `LOD` (Level of Detail) object: a high-poly `PlaneGeometry` (32×32 subdivisions, approximately 2,048 triangles) for distances under 4 units, and a low-poly version (4×4 subdivisions, approximately 32 triangles) for distances beyond 4 units. This prevents mobile GPU crashes when zoomed out.
+
+**OrbitControls**: Dynamically imports `OrbitControls` from Three.js examples. Enables damping, sets min/max distance, and turns on auto-rotation at 0.7 speed. If OrbitControls fail to import (version mismatch), falls back to a simple auto-rotation in the animation loop.
+
+**Animation loop**: Calls `requestAnimationFrame` recursively. On each frame, sets `texture.needsUpdate = true` when a live canvas texture is present, calls `controls.update()` if controls are loaded, and renders the scene.
+
+**Responsive resize**: Registers a `window.resize` listener that updates the camera aspect ratio and renderer size.
+
+**Cleanup**: On unmount, cancels the animation frame, disposes the renderer, controls, and texture, and removes the canvas DOM element safely.
+
+**States**: Loading overlay (spinning gold circle) while Three.js initialises. Error state if WebGL is unavailable. Interaction hint ("Drag to rotate · Scroll to zoom") when OrbitControls are active. A small "3D" badge in the top-left corner.
+
+---
+
+## Frontend Docker Setup
+
+### frontend/Dockerfile
+Three-stage build. Stage 1 (deps): `npm ci`. Stage 2 (builder): copy everything, disable Next.js telemetry, ensure `public/` exists, `npm run build`. Stage 3 (runner): create non-root user `nextjs` (uid 1001), copy standalone build and static assets, expose 3000, set PORT and HOSTNAME, healthcheck.
+
+---
+
+## Infrastructure Files
+
+### docker-compose.yml
+Two services plus a named `pdf_output` volume.
+
+**backend**: Builds from `./backend`. Environment variables: NODE_ENV, PORT=5000, DATABASE_URL, MONGODB_URI (from `.env`), JWT_SECRET (from `.env`), FRONTEND_URL=http://localhost:3000, PDF_OUTPUT_DIR=/tmp/prints, TRACKCOURIER_API_KEY (from `.env`, optional). Mounts `pdf_output` volume. Healthcheck on `/api/health`.
+
+**frontend**: Builds from `./frontend`. Environment variables: NODE_ENV, NEXT_PUBLIC_API_URL=http://backend:5000, NEXT_PUBLIC_RAZORPAY_KEY. Depends on backend being healthy.
+
+### render.yaml
+Two web services on Render free plan.
+
+**Backend** (`brit-digi-1britannia-digi-print-backend`): runtime node, buildCommand `npm install && npm run build`, startCommand `node dist/index.js`. Env vars: NODE_ENV, PORT=5000, DATABASE_URL (`sync: false` — set manually), MONGODB_URI (`sync: false`), JWT_SECRET (`sync: false`), PDF_OUTPUT_DIR=/tmp/prints, FRONTEND_URL (hardcoded to the frontend Render URL), TRACKCOURIER_API_KEY (`sync: false`).
+
+**Frontend** (`brit-digi-frontend`): runtime node, buildCommand `npm install && npm run build`, startCommand `node .next/standalone/server.js`. Env vars: NODE_ENV, NEXT_PUBLIC_API_URL (hardcoded to the backend Render URL), NEXT_PUBLIC_RAZORPAY_KEY (`sync: false`).
+
+---
+
+## Environment Variables Reference
+
+### Backend
+- `DATABASE_URL` — Neon DB PostgreSQL connection string (required)
+- `MONGODB_URI` — MongoDB Atlas connection string (optional — falls back to PG canvas_json column)
+- `JWT_SECRET` — Random 48+ byte secret for signing JWTs (required in production)
+- `PORT` — defaults to 5000
+- `NODE_ENV` — development or production
+- `FRONTEND_URL` — used for CORS in production
+- `PDF_OUTPUT_DIR` — filesystem path for PDFs, defaults to /tmp/prints
+- `TRACKCOURIER_API_KEY` — optional; tracking works without it but returns errors on the track endpoint
+
+### Frontend
+- `NEXT_PUBLIC_API_URL` — backend URL (if unset, the Next.js rewrite proxies `/api/*` to the backend)
+- `NEXT_PUBLIC_RAZORPAY_KEY` — Razorpay public key (`rzp_test_...` or `rzp_live_...`)
+
+---
+
+## Key Business Rules and Design Decisions
+
+1. **Indian address handling**: All address fields use TEXT with no character limit — never VARCHAR. Supports long landmark-based addresses like "Opposite Hanuman Mandir, Near Water Tank, Sector 14-B, Rohini, North West Delhi - 110085". The checkout form's PIN code field auto-fills city and state using the free public India PIN API (`api.postalpincode.in`).
+
+2. **Hybrid database strategy**: PostgreSQL holds all structured relational data. MongoDB holds canvas JSON payloads (which are large, deeply nested objects that would bloat relational rows). If MongoDB is unavailable, the system gracefully degrades by storing canvas JSON in the PostgreSQL `canvas_json` (JSONB) column on the orders table. No functionality is lost.
+
+3. **JWT RBAC**: Three roles — `b2c`, `b2b`, `admin`. The `authenticate` middleware validates every protected route. The `requireRole` factory restricts specific endpoints. B2B customers in the design studio get a locked canvas mode where brand-layer objects cannot be moved or edited.
+
+4. **Bleed and safe zone**: Every product has a bleed margin (default 3mm) and safe zone (default 3mm). The design studio shows the bleed boundary as a red dashed rectangle and the safe zone as a green dashed rectangle — both are non-selectable guides. The PDF engine also draws these guides into the output PDF for the press operator.
+
+5. **PDF coordinate mapping**: The generated PDF includes bleed on all four sides. Every canvas element's pixel coordinates are mapped proportionally to PDF points, then offset by the bleed amount in both x and y so content lands correctly inside the bleed zone.
+
+6. **LOD for 3D performance**: The Three.js viewer uses Level of Detail — switching between a 2,048-triangle mesh (close up) and a 32-triangle mesh (far away). This is critical for mobile devices where a high-poly mesh at full scale would crash the GPU.
+
+7. **Live 3D texture bridge**: The raw HTMLCanvasElement from Fabric.js is passed directly into Three.js as a `CanvasTexture`. Three.js marks it `needsUpdate = true` every animation frame. This means design changes in the 2D editor reflect instantly in the 3D view without any serialisation or round-trip.
+
+8. **Fallback / offline mode**: The frontend always has `MOCK_PRODUCTS` baked in. If the backend API is unreachable, every page falls back gracefully to mock data. Checkout also falls back to a mock order ID so the full UI flow can be demoed without a live backend.
+
+9. **Fabric.js and Three.js SSR safety**: Both libraries require a real DOM and browser APIs that do not exist in Node.js. Both are dynamically imported inside `useEffect` hooks that only run on the client. The `canvas` npm package is also marked as a webpack external to prevent server-side bundle failures.
+
+10. **UUID validation**: Product and order controllers validate ID parameters against a UUID regex before querying. This prevents database errors when mock IDs (like `mock-bc-1`) reach the API.
+
+11. **TypeScript cast pattern**: When casting Mongoose `lean()` results to a typed shape, always go through `unknown` first: `(doc as unknown as { canvasJson: object })`. Direct casts from Mongoose internal types to custom interfaces fail TypeScript's strict overlap check.
+
+12. **Backend root URL**: The Express server has a root GET `/` handler that returns a JSON welcome response. Without this, visiting the backend URL in a browser returns the custom 404 handler, which looks like a broken deployment.
+
+13. **Security**: PDF filenames are sanitised with `path.basename` to prevent directory traversal. CORS is locked to `FRONTEND_URL` in production. Backend runs as a non-root Docker user. Body limit is 50mb for base64 image payloads. JWT secrets must be set before production deployment.
+
+14. **Phase 2 scope**: Phase 2 adds MongoDB hybrid storage, JWT authentication infrastructure, Redux state management, the Fabric.js `Editor2D` component, the Three.js `Viewer3D` component with LOD, the logistics API (AWB + webhook + tracking proxy), Ghostscript-based PDF preflight, and PIN code auto-fill in checkout. The `packaging` and `apparel` product categories are added to the schema but no products of those types are seeded yet. A full admin dashboard and user account system are Phase 3.
+
+---
+
+## Initial Setup Steps (for a new developer)
+
+1. Create the folder structure as specified above.
+2. Create a Neon DB project and copy the PostgreSQL connection string.
+3. Create a MongoDB Atlas free cluster (`M0`), add `0.0.0.0/0` to the IP whitelist, and copy the connection string (replace `<password>` in the string).
+4. Generate a JWT secret by running: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
+5. In the backend folder, create a `.env` file with `DATABASE_URL`, `MONGODB_URI`, and `JWT_SECRET` set.
+6. Run the migration script to create all tables and seed data.
+7. In the frontend folder, create a `.env.local` file with `NEXT_PUBLIC_API_URL=http://localhost:5000`.
+8. Start the backend dev server, then the frontend dev server. Dependencies are installed automatically — no manual `npm install` needed in Docker or Render deployments.
+9. To run in Docker, copy the `.env` to the project root and run `docker-compose up --build`.
+10. To deploy to Render, push to the `main` branch. Render auto-deploys when it detects a push to the branch it is watching. Set `DATABASE_URL`, `MONGODB_URI`, `JWT_SECRET`, and `NEXT_PUBLIC_RAZORPAY_KEY` as secret environment variables in the Render dashboard (these are marked `sync: false` in render.yaml, so Render will not fill them automatically).
+
+
+---
+
+## What This Project Is
+
+Build a full-stack, production-grade **web-to-print e-commerce platform** called **Britannia Digi Print**. It is a web application where customers can browse print products (business cards, flyers, labels), design them using an online canvas tool, and place orders with payment. The backend generates professional, print-ready PDF files from the customer's designs.
+
+The platform is intended for the Indian market, dispatching from Mumbai, serving customers across all Indian PIN codes.
+
+---
+
+## Technology Stack
+
+### Backend
+- Runtime: Node.js with TypeScript
+- Framework: Express.js
 - Database: PostgreSQL hosted on Neon DB (serverless cloud Postgres)
 - PDF generation: PDFKit library
 - ORM / DB access: Raw SQL using the `pg` (node-postgres) library — no ORM
