@@ -1,0 +1,498 @@
+"""
+Telegram Bot Service & Gemini AI Expense Parser for Family Budget Tracker
+"""
+from collections import deque
+from datetime import datetime, timedelta
+import html
+import json
+import os
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import httpx
+from pydantic import BaseModel, Field
+
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:
+    genai = None
+    types = None
+
+
+DEFAULT_CATEGORIES = [
+    "Utility",
+    "Internet Bill",
+    "Groceries",
+    "Fuel",
+    "Food & Dining",
+    "Shopping",
+    "Medical",
+    "Other",
+]
+
+WEB_APP_URL = "https://family-budget-tracker.onrender.com"
+
+_cached_bot_username: Optional[str] = None
+_recent_update_ids: deque = deque(maxlen=1000)
+
+
+class ParsedExpense(BaseModel):
+    amount: Optional[float] = Field(default=None, description="Numeric expense amount if present")
+    comment: Optional[str] = Field(default=None, description="Short description/note for the expense")
+    date: Optional[str] = Field(default=None, description="Date in YYYY-MM-DD format if mentioned")
+    payment_details: Optional[str] = Field(default=None, description="Bank, card, or UPI details if mentioned")
+
+
+def _get_bot_token() -> str:
+    return os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+
+
+def _telegram_api_url(method: str) -> str:
+    token = _get_bot_token()
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
+    return f"https://api.telegram.org/bot{token}/{method}"
+
+
+def get_bot_username() -> str:
+    """Fetch and cache the bot's username from Telegram getMe API."""
+    global _cached_bot_username
+    if _cached_bot_username:
+        return _cached_bot_username
+
+    with httpx.Client(timeout=10.0) as client:
+        resp = client.get(_telegram_api_url("getMe"))
+        resp.raise_for_status()
+        data = resp.json()
+        if not data.get("ok") or not data.get("result", {}).get("username"):
+            raise RuntimeError(f"Failed to fetch bot username: {data}")
+        _cached_bot_username = data["result"]["username"]
+        return _cached_bot_username
+
+
+def send_message(
+    chat_id: int,
+    text: str,
+    reply_markup: Optional[Dict[str, Any]] = None,
+    parse_mode: str = "HTML",
+) -> None:
+    """Send a Telegram message (optionally with an inline keyboard)."""
+    payload: Dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": parse_mode,
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(_telegram_api_url("sendMessage"), json=payload)
+            if resp.status_code >= 400:
+                print(f"⚠️ Telegram sendMessage error ({resp.status_code}): {resp.text}")
+    except Exception as e:
+        print(f"⚠️ Telegram sendMessage exception: {e}")
+
+
+def answer_callback_query(callback_query_id: str, text: Optional[str] = None) -> None:
+    """Acknowledge a Telegram callback_query so the loading spinner stops."""
+    payload: Dict[str, Any] = {"callback_query_id": callback_query_id}
+    if text:
+        payload["text"] = text
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            client.post(_telegram_api_url("answerCallbackQuery"), json=payload)
+    except Exception as e:
+        print(f"⚠️ Telegram answerCallbackQuery exception: {e}")
+
+
+def parse_expense_with_gemini(text: str) -> Dict[str, Any]:
+    """Use Gemini 2.5 Flash structured JSON output to extract expense fields."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    today_str = datetime.now().strftime("%Y-%m-%d")
+
+    if api_key and genai is not None and types is not None:
+        try:
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                f"Today's date is {today_str}. "
+                "Extract expense details from the user's message into JSON.\n"
+                "Rules:\n"
+                "- amount: numeric value if clearly stated, else null.\n"
+                "- comment: concise description of what the expense was for (e.g. 'eb bill', 'coffee'), or null.\n"
+                "- date: YYYY-MM-DD if the message mentions a date or relative day (e.g. today, yesterday), else null.\n"
+                "- payment_details: bank/card/UPI name if mentioned (e.g. 'HDFC', 'ICICI'), else null.\n\n"
+                f"User message: {text}"
+            )
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=ParsedExpense,
+                    temperature=0.1,
+                ),
+            )
+            parsed = json.loads(response.text)
+            return {
+                "amount": float(parsed["amount"]) if parsed.get("amount") is not None else None,
+                "comment": (parsed.get("comment") or "").strip() or None,
+                "date": _normalize_date(parsed.get("date")),
+                "payment_details": (parsed.get("payment_details") or "").strip() or None,
+            }
+        except Exception as e:
+            print(f"⚠️ Gemini parsing failed, falling back to regex: {e}")
+
+    # Fallback heuristic if Gemini key/package is unavailable or errors out
+    amount_match = re.search(r"(?<!\d)(\d+(?:\.\d{1,2})?)(?!\d)", text)
+    amount_val = float(amount_match.group(1)) if amount_match else None
+    cleaned_comment = re.sub(r"\b(for|rs|inr|₹)\b", " ", text, flags=re.IGNORECASE)
+    if amount_match:
+        cleaned_comment = cleaned_comment.replace(amount_match.group(0), " ", 1)
+    cleaned_comment = " ".join(cleaned_comment.split()).strip() or None
+    return {
+        "amount": amount_val,
+        "comment": cleaned_comment,
+        "date": None,
+        "payment_details": None,
+    }
+
+
+def _normalize_date(raw: Optional[str]) -> Optional[str]:
+    """Normalize a date string to YYYY-MM-DD, supporting DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD, today, yesterday."""
+    if not raw:
+        return None
+    val = raw.strip()
+    lower = val.lower()
+    if lower == "today":
+        return datetime.now().strftime("%Y-%m-%d")
+    if lower == "yesterday":
+        return (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%d-%m-%y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(val, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def _build_category_options(db: Any, user_id: int) -> List[str]:
+    existing = db.get_user_distinct_categories(user_id) or []
+    seen = set()
+    merged: List[str] = []
+    for cat in list(existing) + DEFAULT_CATEGORIES:
+        cleaned = (cat or "").strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            merged.append(cleaned)
+    return merged
+
+
+def _build_inline_keyboard(items: List[Tuple[str, str]], columns: int = 2) -> Dict[str, Any]:
+    rows: List[List[Dict[str, str]]] = []
+    current_row: List[Dict[str, str]] = []
+    for label, callback_data in items:
+        current_row.append({"text": label, "callback_data": callback_data})
+        if len(current_row) >= columns:
+            rows.append(current_row)
+            current_row = []
+    if current_row:
+        rows.append(current_row)
+    return {"inline_keyboard": rows}
+
+
+def _prompt_next_missing_field(
+    db: Any,
+    chat_id: int,
+    user_id: int,
+    draft: Dict[str, Any],
+    recalculate_cb: Optional[Callable[[int, str, int, int], None]] = None,
+) -> None:
+    """Check required fields in order: amount -> category -> payment_details -> date."""
+    if draft.get("amount") is None:
+        draft["awaiting_field"] = "amount"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        send_message(chat_id, "💵 Please enter the <b>amount</b> (e.g., <code>878</code>):")
+        return
+
+    if not draft.get("category"):
+        draft["awaiting_field"] = "category"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        categories = _build_category_options(db, user_id)
+        buttons = [(cat, f"cat_i:{idx}") for idx, cat in enumerate(categories[:24])]
+        send_message(
+            chat_id,
+            "📂 Select a <b>category</b>:",
+            reply_markup=_build_inline_keyboard(buttons, columns=2),
+        )
+        return
+
+    if not draft.get("payment_details"):
+        draft["awaiting_field"] = "payment_details"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        banks = db.get_user_distinct_payment_details(user_id, limit=8) or []
+        buttons = [(bank, f"bank_i:{idx}") for idx, bank in enumerate(banks)]
+        buttons.append(("✏️ Type Other", "bank:__other__"))
+        send_message(
+            chat_id,
+            "🏦 Select <b>Paid from Bank</b> (or tap <i>Type Other</i>):",
+            reply_markup=_build_inline_keyboard(buttons, columns=2),
+        )
+        return
+
+    if not draft.get("date"):
+        draft["awaiting_field"] = "date"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        buttons = [
+            ("Today", "date:today"),
+            ("Yesterday", "date:yesterday"),
+        ]
+        send_message(
+            chat_id,
+            "📅 Select the <b>date</b> (or type one like <code>DD-MM-YYYY</code>):",
+            reply_markup=_build_inline_keyboard(buttons, columns=2),
+        )
+        return
+
+    # All required fields present -> save to public.expenses
+    date_str = _normalize_date(str(draft["date"])) or datetime.now().strftime("%Y-%m-%d")
+    amount_val = float(draft["amount"])
+    category_val = str(draft["category"])
+    payment_details_val = str(draft["payment_details"])
+    comment_val = draft.get("comment")
+
+    saved = db.add_telegram_expense(
+        user_id=user_id,
+        date_str=date_str,
+        category=category_val,
+        amount=amount_val,
+        comment=comment_val,
+        payment_details=payment_details_val,
+    )
+    if not saved:
+        send_message(chat_id, "⚠️ Failed to save the expense. Please try again or use /cancel.")
+        return
+
+    if recalculate_cb is not None:
+        try:
+            dt = datetime.strptime(date_str, "%Y-%m-%d")
+            recalculate_cb(user_id, category_val, dt.year, dt.month)
+        except Exception as e:
+            print(f"⚠️ Allocation recalculation warning: {e}")
+
+    db.delete_pending_expense(chat_id)
+
+    comment_display = html.escape(comment_val) if comment_val else "—"
+    summary = (
+        "✅ <b>Expense Saved!</b>\n\n"
+        f"• <b>Amount:</b> ₹{amount_val:,.2f}\n"
+        f"• <b>Category:</b> {html.escape(category_val)}\n"
+        f"• <b>Comment:</b> {comment_display}\n"
+        f"• <b>Bank:</b> {html.escape(payment_details_val)}\n"
+        f"• <b>Date:</b> {html.escape(date_str)}"
+    )
+    send_message(chat_id, summary)
+
+
+def process_telegram_update(
+    db: Any,
+    update: Dict[str, Any],
+    recalculate_cb: Optional[Callable[[int, str, int, int], None]] = None,
+) -> None:
+    """Process an incoming Telegram webhook update idempotently."""
+    update_id = update.get("update_id")
+    if update_id is not None:
+        if update_id in _recent_update_ids:
+            return
+        _recent_update_ids.append(update_id)
+
+    callback_query = update.get("callback_query")
+    if callback_query:
+        _handle_callback_query(db, callback_query, update_id, recalculate_cb)
+        return
+
+    message = update.get("message") or update.get("edited_message")
+    if not message:
+        return
+
+    chat_id = message.get("chat", {}).get("id")
+    text = (message.get("text") or "").strip()
+    if not chat_id or not text:
+        return
+
+    # Commands
+    if text.startswith("/start"):
+        parts = text.split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            send_message(
+                chat_id,
+                f"👋 Welcome to <b>Family Budget Tracker</b>!\n"
+                f"Please log in at {WEB_APP_URL} and click <b>Connect Telegram</b> to link your account.",
+            )
+            return
+        token = parts[1].strip()
+        ok, result = db.consume_telegram_link_token(token, chat_id)
+        if ok:
+            name = html.escape(str(result.get("full_name") or result.get("email") or "User"))
+            send_message(
+                chat_id,
+                f"✅ Your Telegram account is now linked to <b>{name}</b>!\n"
+                "Send an expense anytime (e.g. <code>878 for eb bill</code>).",
+            )
+        else:
+            send_message(chat_id, f"❌ {html.escape(str(result))}")
+        return
+
+    if text.startswith("/whoami"):
+        user = db.get_user_by_telegram_chat_id(chat_id)
+        if user:
+            name = html.escape(str(user.get("full_name") or ""))
+            email = html.escape(str(user.get("email") or ""))
+            send_message(chat_id, f"👤 Linked account: <b>{name}</b> ({email})")
+        else:
+            send_message(
+                chat_id,
+                f"🔗 This Telegram account is not linked yet.\n"
+                f"Log in at {WEB_APP_URL} and click <b>Connect Telegram</b>.",
+            )
+        return
+
+    if text.startswith("/cancel"):
+        db.delete_pending_expense(chat_id)
+        send_message(chat_id, "🗑️ Cancelled any active expense draft.")
+        return
+
+    # Authorization check for all other messages
+    user = db.get_user_by_telegram_chat_id(chat_id)
+    if not user:
+        send_message(
+            chat_id,
+            f"🔒 Your Telegram account is not linked.\n"
+            f"Please log into {WEB_APP_URL} and click <b>Connect Telegram</b>.",
+        )
+        return
+
+    user_id = user["id"]
+    pending = db.get_pending_expense(chat_id)
+    if pending and update_id is not None and pending.get("last_update_id") == update_id:
+        return
+
+    if pending and pending.get("awaiting_field"):
+        awaiting = pending["awaiting_field"]
+        draft = {
+            "last_update_id": update_id,
+            "amount": float(pending["amount"]) if pending.get("amount") is not None else None,
+            "date": pending.get("date"),
+            "category": pending.get("category"),
+            "payment_details": pending.get("payment_details"),
+            "comment": pending.get("comment"),
+            "awaiting_field": awaiting,
+        }
+
+        if awaiting == "amount":
+            num_match = re.search(r"^\s*(\d+(?:\.\d{1,2})?)\s*$", text)
+            if not num_match or float(num_match.group(1)) <= 0:
+                send_message(chat_id, "⚠️ Please enter a valid positive number (e.g., <code>878</code>):")
+                return
+            draft["amount"] = float(num_match.group(1))
+        elif awaiting == "payment_details":
+            draft["payment_details"] = text
+        elif awaiting == "date":
+            normalized = _normalize_date(text)
+            if not normalized:
+                send_message(chat_id, "⚠️ Invalid date. Please tap Today/Yesterday or type <code>DD-MM-YYYY</code>:")
+                return
+            draft["date"] = normalized
+        elif awaiting == "category":
+            draft["category"] = text
+
+        _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)
+        return
+
+    # New expense text -> parse with Gemini
+    parsed = parse_expense_with_gemini(text)
+    draft = {
+        "last_update_id": update_id,
+        "amount": parsed.get("amount"),
+        "date": parsed.get("date"),
+        "category": None,
+        "payment_details": parsed.get("payment_details"),
+        "comment": parsed.get("comment"),
+        "awaiting_field": None,
+    }
+    _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)
+
+
+def _handle_callback_query(
+    db: Any,
+    callback_query: Dict[str, Any],
+    update_id: Optional[int],
+    recalculate_cb: Optional[Callable[[int, str, int, int], None]] = None,
+) -> None:
+    cb_id = callback_query.get("id", "")
+    data = callback_query.get("data", "")
+    message = callback_query.get("message") or {}
+    chat_id = message.get("chat", {}).get("id")
+
+    if cb_id:
+        answer_callback_query(cb_id)
+    if not chat_id:
+        return
+
+    user = db.get_user_by_telegram_chat_id(chat_id)
+    if not user:
+        send_message(
+            chat_id,
+            f"🔒 Your Telegram account is not linked.\n"
+            f"Please log into {WEB_APP_URL} and click <b>Connect Telegram</b>.",
+        )
+        return
+
+    user_id = user["id"]
+    pending = db.get_pending_expense(chat_id)
+    if not pending:
+        send_message(chat_id, "ℹ️ No active expense draft. Send a new expense message to start.")
+        return
+
+    if update_id is not None and pending.get("last_update_id") == update_id:
+        return
+
+    draft = {
+        "last_update_id": update_id,
+        "amount": float(pending["amount"]) if pending.get("amount") is not None else None,
+        "date": pending.get("date"),
+        "category": pending.get("category"),
+        "payment_details": pending.get("payment_details"),
+        "comment": pending.get("comment"),
+        "awaiting_field": pending.get("awaiting_field"),
+    }
+
+    if data.startswith("cat_i:"):
+        try:
+            idx = int(data.split(":", 1)[1])
+            categories = _build_category_options(db, user_id)
+            if 0 <= idx < len(categories):
+                draft["category"] = categories[idx]
+        except (ValueError, IndexError):
+            pass
+    elif data == "bank:__other__":
+        draft["awaiting_field"] = "payment_details"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        send_message(chat_id, "✏️ Please type the <b>bank / payment details</b>:")
+        return
+    elif data.startswith("bank_i:"):
+        try:
+            idx = int(data.split(":", 1)[1])
+            banks = db.get_user_distinct_payment_details(user_id, limit=8) or []
+            if 0 <= idx < len(banks):
+                draft["payment_details"] = banks[idx]
+        except (ValueError, IndexError):
+            pass
+    elif data == "date:today":
+        draft["date"] = datetime.now().strftime("%Y-%m-%d")
+    elif data == "date:yesterday":
+        draft["date"] = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+
+    _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)

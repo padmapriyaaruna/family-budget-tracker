@@ -2,15 +2,19 @@
 FastAPI Backend for Family Budget Tracker Mobile App
 Reuses existing MultiUserDB logic with JWT authentication
 """
-from fastapi import FastAPI, HTTPException, Depends, status
+from fastapi import FastAPI, HTTPException, Depends, status, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, timedelta
+import hmac
 import os
+import secrets
+import threading
 import jwt
 from multi_user_database import MultiUserDB
+import telegram_service
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -1763,6 +1767,87 @@ def delete_user(
             detail=f"Failed to delete user: {str(e)}"
         )
 
+# ==================== Telegram Bot Endpoints ====================
+
+_telegram_webhook_lock = threading.Lock()
+
+
+@app.get("/api/telegram/status")
+def get_telegram_status(current_user: dict = Depends(verify_jwt_token)):
+    """Return whether the authenticated user has linked a Telegram account."""
+    return db.get_telegram_status(current_user["user_id"])
+
+
+@app.post("/api/telegram/link-token")
+def create_telegram_link_token(current_user: dict = Depends(verify_jwt_token)):
+    """Generate a single-use 10-minute Telegram deep link token for the authenticated user."""
+    user_id = current_user["user_id"]
+    token = secrets.token_urlsafe(24)
+    expires_at = datetime.utcnow() + timedelta(minutes=10)
+
+    if not db.create_telegram_link_token(user_id, token, expires_at):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create Telegram link token"
+        )
+
+    try:
+        bot_username = telegram_service.get_bot_username()
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch Telegram bot info: {str(e)}"
+        )
+
+    return {
+        "deep_link": f"https://t.me/{bot_username}?start={token}"
+    }
+
+
+@app.post("/api/telegram/unlink")
+def unlink_telegram(current_user: dict = Depends(verify_jwt_token)):
+    """Unlink Telegram account and clear any active pending expense draft."""
+    if not db.unlink_telegram(current_user["user_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to unlink Telegram account"
+        )
+    return {"status": "success", "connected": False}
+
+
+@app.post("/api/telegram-webhook")
+async def telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: Optional[str] = Header(default=None),
+):
+    """Receive and process Telegram Bot webhook updates."""
+    expected_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if not expected_secret or not x_telegram_bot_api_secret_token or not hmac.compare_digest(
+        x_telegram_bot_api_secret_token, expected_secret
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid Telegram webhook secret"
+        )
+
+    try:
+        update = await request.json()
+    except Exception:
+        return {"ok": True}
+
+    try:
+        with _telegram_webhook_lock:
+            telegram_service.process_telegram_update(
+                db=db,
+                update=update,
+                recalculate_cb=recalculate_allocation_for_category,
+            )
+    except Exception as e:
+        print(f"⚠️ Telegram webhook processing error: {e}")
+
+    return {"ok": True}
+
+
 # ==================== Health Check ====================
 
 @app.get("/")
@@ -1779,13 +1864,9 @@ def root():
 @app.get("/health")
 def health_check():
     """
-    Health check endpoint for monitoring
+    Health check endpoint for monitoring and keep-alive
     """
-    return {
-        "status": "healthy",
-        "timestamp": datetime.now().isoformat(),
-        "version": "1.0.0"
-    }
+    return {"status": "ok"}
 
 if __name__ == "__main__":
     import uvicorn

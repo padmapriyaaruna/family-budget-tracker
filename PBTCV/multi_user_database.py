@@ -255,6 +255,9 @@ class MultiUserDB:
         # Run migration to add payment columns
         self._migrate_add_payment_columns()
         
+        # Run migration to add Telegram integration tables/columns
+        self._migrate_telegram_tables()
+        
         # Create super admin if it doesn't exist
         self._create_super_admin()
     
@@ -2366,3 +2369,339 @@ class MultiUserDB:
         except Exception as e:
             print(f"Error getting household admin: {str(e)}")
             return None
+
+    # ==================== TELEGRAM BOT INTEGRATION ====================
+
+    def _migrate_telegram_tables(self):
+        """Idempotently add Telegram columns and tables for PostgreSQL and SQLite"""
+        try:
+            cursor = self.conn.cursor()
+            if self.use_postgres:
+                self._execute(cursor, "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT UNIQUE")
+                self._execute(cursor, """
+                    CREATE TABLE IF NOT EXISTS public.telegram_link_tokens (
+                        token TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+                        expires_at TIMESTAMP NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                self._execute(cursor, """
+                    CREATE TABLE IF NOT EXISTS public.pending_expenses (
+                        chat_id BIGINT PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES public.users(id),
+                        last_update_id BIGINT,
+                        amount NUMERIC,
+                        date TEXT,
+                        category TEXT,
+                        payment_details TEXT,
+                        comment TEXT,
+                        awaiting_field TEXT,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+            else:
+                cursor.execute("PRAGMA table_info(users)")
+                columns = [column[1] for column in cursor.fetchall()]
+                if 'telegram_chat_id' not in columns:
+                    cursor.execute("ALTER TABLE users ADD COLUMN telegram_chat_id INTEGER")
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_chat_id ON users(telegram_chat_id)")
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS telegram_link_tokens (
+                        token TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        expires_at TIMESTAMP NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS pending_expenses (
+                        chat_id INTEGER PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES users(id),
+                        last_update_id INTEGER,
+                        amount REAL,
+                        date TEXT,
+                        category TEXT,
+                        payment_details TEXT,
+                        comment TEXT,
+                        awaiting_field TEXT,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+            self.conn.commit()
+        except Exception as e:
+            print(f"⚠️ Telegram migration error: {str(e)}")
+            self.conn.rollback()
+
+    def get_telegram_status(self, user_id):
+        """Return whether a user has a linked Telegram chat ID"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(cursor, "SELECT telegram_chat_id FROM users WHERE id = ?", (user_id,))
+            row = cursor.fetchone()
+            chat_id = (row['telegram_chat_id'] if isinstance(row, dict) else row[0]) if row else None
+            return {"connected": chat_id is not None, "telegram_chat_id": chat_id}
+        except Exception as e:
+            print(f"Error getting telegram status: {str(e)}")
+            return {"connected": False, "telegram_chat_id": None}
+
+    def create_telegram_link_token(self, user_id, token, expires_at):
+        """Store a single-use Telegram link token with expiration"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(cursor, "DELETE FROM telegram_link_tokens WHERE expires_at < CURRENT_TIMESTAMP")
+            self._execute(
+                cursor,
+                "INSERT INTO telegram_link_tokens (token, user_id, expires_at) VALUES (?, ?, ?)",
+                (token, user_id, expires_at)
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error creating telegram link token: {str(e)}")
+            self.conn.rollback()
+            return False
+
+    def consume_telegram_link_token(self, token, chat_id):
+        """Validate a link token, link chat_id to the user, and delete the token"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                "SELECT token, user_id, expires_at FROM telegram_link_tokens WHERE token = ?",
+                (token,)
+            )
+            row = cursor.fetchone()
+            if not row:
+                return False, "Invalid or already used link token. Please generate a new one from the web app."
+
+            user_id = row['user_id'] if isinstance(row, dict) else row[1]
+            expires_at = row['expires_at'] if isinstance(row, dict) else row[2]
+            if isinstance(expires_at, str):
+                expires_dt = datetime.fromisoformat(expires_at)
+            else:
+                expires_dt = expires_at
+
+            if expires_dt < datetime.utcnow():
+                self._execute(cursor, "DELETE FROM telegram_link_tokens WHERE token = ?", (token,))
+                self.conn.commit()
+                return False, "This link token has expired. Please click Connect Telegram again in the web app."
+
+            # Clear any previous user linked to this chat_id so chat_id remains unique
+            self._execute(cursor, "UPDATE users SET telegram_chat_id = NULL WHERE telegram_chat_id = ?", (chat_id,))
+            self._execute(cursor, "UPDATE users SET telegram_chat_id = ? WHERE id = ?", (chat_id, user_id))
+            self._execute(cursor, "DELETE FROM telegram_link_tokens WHERE token = ?", (token,))
+            self.conn.commit()
+
+            self._execute(cursor, "SELECT id, email, full_name, role FROM users WHERE id = ?", (user_id,))
+            user_row = cursor.fetchone()
+            if user_row:
+                return True, dict(user_row) if isinstance(user_row, dict) else {
+                    "id": user_row[0], "email": user_row[1], "full_name": user_row[2], "role": user_row[3]
+                }
+            return True, {"id": user_id}
+        except Exception as e:
+            print(f"Error consuming telegram link token: {str(e)}")
+            self.conn.rollback()
+            return False, "Failed to link Telegram account due to a server error."
+
+    def unlink_telegram(self, user_id):
+        """Unlink Telegram chat_id for a user and clear any pending draft"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(cursor, "UPDATE users SET telegram_chat_id = NULL WHERE id = ?", (user_id,))
+            self._execute(cursor, "DELETE FROM pending_expenses WHERE user_id = ?", (user_id,))
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error unlinking telegram: {str(e)}")
+            self.conn.rollback()
+            return False
+
+    def get_user_by_telegram_chat_id(self, chat_id):
+        """Look up active user by linked Telegram chat_id"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                "SELECT id, household_id, email, full_name, role FROM users WHERE telegram_chat_id = ?",
+                (chat_id,)
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            if isinstance(row, dict):
+                return row
+            return {
+                "id": row[0],
+                "household_id": row[1],
+                "email": row[2],
+                "full_name": row[3],
+                "role": row[4]
+            }
+        except Exception as e:
+            print(f"Error looking up user by telegram_chat_id: {str(e)}")
+            return None
+
+    def get_pending_expense(self, chat_id):
+        """Fetch active pending expense draft for a Telegram chat_id"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                """SELECT chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field
+                   FROM pending_expenses WHERE chat_id = ?""",
+                (chat_id,)
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            if isinstance(row, dict):
+                return row
+            return {
+                "chat_id": row[0],
+                "user_id": row[1],
+                "last_update_id": row[2],
+                "amount": row[3],
+                "date": row[4],
+                "category": row[5],
+                "payment_details": row[6],
+                "comment": row[7],
+                "awaiting_field": row[8]
+            }
+        except Exception as e:
+            print(f"Error getting pending expense: {str(e)}")
+            return None
+
+    def upsert_pending_expense(
+        self,
+        chat_id,
+        user_id,
+        last_update_id=None,
+        amount=None,
+        date=None,
+        category=None,
+        payment_details=None,
+        comment=None,
+        awaiting_field=None
+    ):
+        """Insert or update a pending expense draft for a Telegram chat_id"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                """
+                INSERT INTO pending_expenses
+                    (chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    user_id = excluded.user_id,
+                    last_update_id = excluded.last_update_id,
+                    amount = excluded.amount,
+                    date = excluded.date,
+                    category = excluded.category,
+                    payment_details = excluded.payment_details,
+                    comment = excluded.comment,
+                    awaiting_field = excluded.awaiting_field,
+                    updated_at = CURRENT_TIMESTAMP
+                """ if not self.use_postgres else """
+                INSERT INTO public.pending_expenses
+                    (chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                ON CONFLICT (chat_id) DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    last_update_id = EXCLUDED.last_update_id,
+                    amount = EXCLUDED.amount,
+                    date = EXCLUDED.date,
+                    category = EXCLUDED.category,
+                    payment_details = EXCLUDED.payment_details,
+                    comment = EXCLUDED.comment,
+                    awaiting_field = EXCLUDED.awaiting_field,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field)
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error upserting pending expense: {str(e)}")
+            self.conn.rollback()
+            return False
+
+    def delete_pending_expense(self, chat_id):
+        """Delete any active pending expense draft for a Telegram chat_id"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(cursor, "DELETE FROM pending_expenses WHERE chat_id = ?", (chat_id,))
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error deleting pending expense: {str(e)}")
+            self.conn.rollback()
+            return False
+
+    def get_user_distinct_categories(self, user_id):
+        """Return distinct existing categories from expenses for a user"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                "SELECT DISTINCT category FROM expenses WHERE user_id = ? AND category IS NOT NULL AND TRIM(category) != '' ORDER BY category ASC",
+                (user_id,)
+            )
+            rows = cursor.fetchall()
+            return [r['category'] if isinstance(r, dict) else r[0] for r in rows]
+        except Exception as e:
+            print(f"Error getting distinct categories: {str(e)}")
+            return []
+
+    def get_user_distinct_payment_details(self, user_id, limit=8):
+        """Return distinct recent payment_details from expenses for a user"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                """SELECT payment_details
+                   FROM expenses
+                   WHERE user_id = ? AND payment_details IS NOT NULL AND TRIM(payment_details) != ''
+                   GROUP BY payment_details
+                   ORDER BY MAX(id) DESC
+                   LIMIT ?""",
+                (user_id, limit)
+            )
+            rows = cursor.fetchall()
+            return [r['payment_details'] if isinstance(r, dict) else r[0] for r in rows]
+        except Exception as e:
+            print(f"Error getting distinct payment_details: {str(e)}")
+            return []
+
+    def add_telegram_expense(self, user_id, date_str, category, amount, comment=None, payment_details=None):
+        """Insert a completed Telegram expense with explicit year and month"""
+        try:
+            self._ensure_connection()
+            parsed_date = datetime.strptime(date_str, "%Y-%m-%d")
+            year = parsed_date.year
+            month = parsed_date.month
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                """INSERT INTO expenses (user_id, date, category, amount, comment, year, month, payment_details)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (user_id, date_str, category, float(amount), comment, year, month, payment_details)
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error adding telegram expense: {str(e)}")
+            self.conn.rollback()
+            return False

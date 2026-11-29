@@ -3,10 +3,12 @@ Family Budget Tracker - Multi-User Version
 Streamlit application with admin and member dashboards
 """
 import streamlit as st
+import os
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, date
+import httpx
 from multi_user_database import MultiUserDB
 import config
 
@@ -96,12 +98,133 @@ if 'logged_in' not in st.session_state:
     st.session_state.logged_in = False
 if 'user' not in st.session_state:
     st.session_state.user = None
+if 'api_token' not in st.session_state:
+    st.session_state.api_token = None
+if 'telegram_status' not in st.session_state:
+    st.session_state.telegram_status = None
+if 'telegram_deep_link' not in st.session_state:
+    st.session_state.telegram_deep_link = None
 
 # Initialize budget period context (shared across Income, Allocation, Expenses tabs)
 if 'budget_year' not in st.session_state:
     st.session_state.budget_year = datetime.now().year
 if 'budget_month' not in st.session_state:
     st.session_state.budget_month = datetime.now().month
+
+
+def _get_api_base_url() -> str:
+    """Resolve backend API base URL from environment or Streamlit secrets."""
+    env_url = os.getenv("API_BASE_URL") or os.getenv("BACKEND_API_URL")
+    if env_url:
+        return env_url.rstrip("/")
+    try:
+        if "API_BASE_URL" in st.secrets:
+            return str(st.secrets["API_BASE_URL"]).rstrip("/")
+    except Exception:
+        pass
+    return "https://family-budget-api-seyi.onrender.com"
+
+
+def _fetch_api_token(email: str, password: str) -> None:
+    """Authenticate against backend API to obtain a JWT token for API calls."""
+    try:
+        resp = httpx.post(
+            f"{_get_api_base_url()}/api/auth/login",
+            json={"email": email, "password": password},
+            timeout=10.0,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            st.session_state.api_token = data.get("access_token")
+    except Exception:
+        pass
+
+
+def _get_api_headers() -> dict:
+    """Return Authorization headers using session JWT token (or shared JWT_SECRET_KEY if configured)."""
+    token = st.session_state.get("api_token")
+    if not token and os.getenv("JWT_SECRET_KEY") and st.session_state.get("user"):
+        try:
+            import jwt
+            from datetime import timedelta
+            u = st.session_state.user
+            token = jwt.encode(
+                {
+                    "user_id": u["id"],
+                    "email": u.get("email", ""),
+                    "role": u.get("role", "member"),
+                    "exp": datetime.utcnow() + timedelta(hours=1),
+                },
+                os.getenv("JWT_SECRET_KEY"),
+                algorithm="HS256",
+            )
+            st.session_state.api_token = token
+        except Exception:
+            pass
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def render_telegram_sidebar(user: dict) -> None:
+    """Render Telegram Bot connection controls in the sidebar."""
+    with st.sidebar:
+        st.divider()
+        st.subheader("🤖 Telegram Bot")
+        headers = _get_api_headers()
+        api_url = _get_api_base_url()
+
+        if not headers:
+            st.caption("Sign in again if Telegram API session is unavailable.")
+            return
+
+        if st.session_state.telegram_status is None:
+            try:
+                resp = httpx.get(f"{api_url}/api/telegram/status", headers=headers, timeout=10.0)
+                if resp.status_code == 200:
+                    st.session_state.telegram_status = resp.json()
+                else:
+                    st.session_state.telegram_status = {"connected": False}
+            except Exception as e:
+                st.caption(f"⚠️ Unable to reach API: {e}")
+                return
+
+        status_data = st.session_state.telegram_status or {}
+        is_connected = bool(status_data.get("connected"))
+
+        if is_connected:
+            st.success("🟢 Connected")
+            if st.button("Unlink Telegram", key="btn_unlink_telegram", use_container_width=True):
+                try:
+                    resp = httpx.post(f"{api_url}/api/telegram/unlink", headers=headers, timeout=10.0)
+                    if resp.status_code == 200:
+                        st.session_state.telegram_status = {"connected": False}
+                        st.session_state.telegram_deep_link = None
+                        st.rerun()
+                    else:
+                        st.error("Failed to unlink Telegram.")
+                except Exception as e:
+                    st.error(f"Error unlinking Telegram: {e}")
+        else:
+            st.info("⚪ Not Connected")
+            if st.button("Connect Telegram", key="btn_connect_telegram", use_container_width=True):
+                try:
+                    resp = httpx.post(f"{api_url}/api/telegram/link-token", headers=headers, timeout=10.0)
+                    if resp.status_code == 200:
+                        st.session_state.telegram_deep_link = resp.json().get("deep_link")
+                    else:
+                        st.error("Failed to generate Telegram link.")
+                except Exception as e:
+                    st.error(f"Error connecting Telegram: {e}")
+
+            if st.session_state.telegram_deep_link:
+                st.link_button(
+                    "Open Telegram to Link",
+                    st.session_state.telegram_deep_link,
+                    use_container_width=True,
+                )
+                st.caption("⏳ This link expires in 10 minutes. Refresh status after linking.")
+                if st.button("🔄 Refresh Status", key="btn_refresh_telegram", use_container_width=True):
+                    st.session_state.telegram_status = None
+                    st.rerun()
 
 # ==================== AUTHENTICATION PAGES ====================
 
@@ -275,6 +398,9 @@ def show_master_login():
                 if success and user_data.get('role') == 'superadmin':
                     st.session_state.logged_in = True
                     st.session_state.user = user_data
+                    st.session_state.telegram_status = None
+                    st.session_state.telegram_deep_link = None
+                    _fetch_api_token('superadmin', master_password)
                     st.session_state.login_page = None  # Reset navigation
                     st.success(f"Welcome, {user_data['full_name']}!")
                     st.rerun()
@@ -310,6 +436,9 @@ def show_admin_login():
                 if success and user_data.get('role') == 'admin':
                     st.session_state.logged_in = True
                     st.session_state.user = user_data
+                    st.session_state.telegram_status = None
+                    st.session_state.telegram_deep_link = None
+                    _fetch_api_token(admin_email, admin_password)
                     st.session_state.login_page = None  # Reset navigation
                     st.success(f"Welcome, {user_data['full_name']}!")
                     st.rerun()
@@ -345,6 +474,9 @@ def show_member_login():
                 if success and user_data.get('role') == 'member':
                     st.session_state.logged_in = True
                     st.session_state.user = user_data
+                    st.session_state.telegram_status = None
+                    st.session_state.telegram_deep_link = None
+                    _fetch_api_token(member_email, member_password)
                     st.session_state.login_page = None  # Reset navigation
                     st.success(f"Welcome, {user_data['full_name']}!")
                     st.rerun()
@@ -2950,6 +3082,9 @@ def main():
                 
                 st.rerun()
         
+        # Render Telegram Bot connection panel in sidebar
+        render_telegram_sidebar(user)
+
         # Route to appropriate dashboard
         if user['role'] == 'superadmin':
             show_super_admin_dashboard()
