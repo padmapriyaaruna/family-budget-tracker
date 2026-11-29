@@ -243,11 +243,17 @@ def render_telegram_panel(user: dict) -> None:
                     st.error(f"Error connecting Telegram: {e}")
 
             if st.session_state.telegram_deep_link:
+                deep_link = st.session_state.telegram_deep_link
                 st.link_button(
                     "Open Telegram to Link",
-                    st.session_state.telegram_deep_link,
+                    deep_link,
                     use_container_width=True,
                 )
+                if "?start=" in deep_link:
+                    bot_part, token_part = deep_link.split("?start=", 1)
+                    bot_name = bot_part.rstrip("/").split("/")[-1]
+                    st.caption(f"If `t.me` is blocked on your network, open Telegram, search **@{bot_name}**, and send:")
+                    st.code(f"/start {token_part}", language="text")
                 st.caption("⏳ This link expires in 10 minutes. Refresh status after linking.")
                 if st.button("🔄 Refresh Status", key="btn_refresh_telegram", use_container_width=True):
                     st.session_state.telegram_status = None
