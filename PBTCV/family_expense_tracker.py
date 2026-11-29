@@ -125,19 +125,23 @@ def _get_api_base_url() -> str:
     return "https://family-budget-api-seyi.onrender.com"
 
 
-def _fetch_api_token(email: str, password: str) -> None:
+def _fetch_api_token(email: str, password: str) -> bool:
     """Authenticate against backend API to obtain a JWT token for API calls."""
     try:
         resp = httpx.post(
             f"{_get_api_base_url()}/api/auth/login",
             json={"email": email, "password": password},
-            timeout=10.0,
+            timeout=25.0,
         )
         if resp.status_code == 200:
             data = resp.json()
-            st.session_state.api_token = data.get("access_token")
+            token = data.get("access_token")
+            if token:
+                st.session_state.api_token = token
+                return True
     except Exception:
         pass
+    return False
 
 
 def _get_api_headers() -> dict:
@@ -164,37 +168,55 @@ def _get_api_headers() -> dict:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def render_telegram_sidebar(user: dict) -> None:
-    """Render Telegram Bot connection controls in the sidebar."""
-    with st.sidebar:
-        st.divider()
-        st.subheader("🤖 Telegram Bot")
+def render_telegram_panel(user: dict) -> None:
+    """Render Telegram Bot connection controls in an always-visible main-area expander."""
+    with st.expander("🤖 **Telegram Bot** (Connect / Log Expenses via Telegram)", expanded=False):
         headers = _get_api_headers()
         api_url = _get_api_base_url()
 
         if not headers:
-            st.caption("Sign in again if Telegram API session is unavailable.")
+            st.info("Authenticate your Telegram API session to link or manage your Telegram bot.")
+            with st.form("telegram_api_auth_form"):
+                pwd = st.text_input("Confirm your password", type="password", key="tg_confirm_pwd")
+                auth_submit = st.form_submit_button("Continue", use_container_width=True)
+                if auth_submit:
+                    login_id = user.get("email") or ("superadmin" if user.get("role") == "superadmin" else "")
+                    if pwd and login_id:
+                        with st.spinner("Connecting to API..."):
+                            if _fetch_api_token(login_id, pwd):
+                                st.session_state.telegram_status = None
+                                st.rerun()
+                            else:
+                                st.error("Could not authenticate with API. Check your password or try again.")
+                    else:
+                        st.error("Please enter your password.")
             return
 
         if st.session_state.telegram_status is None:
             try:
-                resp = httpx.get(f"{api_url}/api/telegram/status", headers=headers, timeout=10.0)
+                resp = httpx.get(f"{api_url}/api/telegram/status", headers=headers, timeout=25.0)
                 if resp.status_code == 200:
                     st.session_state.telegram_status = resp.json()
+                elif resp.status_code == 401:
+                    st.session_state.api_token = None
+                    st.rerun()
                 else:
                     st.session_state.telegram_status = {"connected": False}
             except Exception as e:
-                st.caption(f"⚠️ Unable to reach API: {e}")
+                st.warning(f"⚠️ Unable to reach API (it may be waking up): {e}")
+                if st.button("🔄 Retry", key="btn_retry_tg_status"):
+                    st.session_state.telegram_status = None
+                    st.rerun()
                 return
 
         status_data = st.session_state.telegram_status or {}
         is_connected = bool(status_data.get("connected"))
 
         if is_connected:
-            st.success("🟢 Connected")
+            st.success("🟢 Telegram Connected")
             if st.button("Unlink Telegram", key="btn_unlink_telegram", use_container_width=True):
                 try:
-                    resp = httpx.post(f"{api_url}/api/telegram/unlink", headers=headers, timeout=10.0)
+                    resp = httpx.post(f"{api_url}/api/telegram/unlink", headers=headers, timeout=25.0)
                     if resp.status_code == 200:
                         st.session_state.telegram_status = {"connected": False}
                         st.session_state.telegram_deep_link = None
@@ -204,14 +226,15 @@ def render_telegram_sidebar(user: dict) -> None:
                 except Exception as e:
                     st.error(f"Error unlinking Telegram: {e}")
         else:
-            st.info("⚪ Not Connected")
+            st.info("⚪ Telegram Not Connected")
             if st.button("Connect Telegram", key="btn_connect_telegram", use_container_width=True):
                 try:
-                    resp = httpx.post(f"{api_url}/api/telegram/link-token", headers=headers, timeout=10.0)
+                    with st.spinner("Generating Telegram link..."):
+                        resp = httpx.post(f"{api_url}/api/telegram/link-token", headers=headers, timeout=25.0)
                     if resp.status_code == 200:
                         st.session_state.telegram_deep_link = resp.json().get("deep_link")
                     else:
-                        st.error("Failed to generate Telegram link.")
+                        st.error(f"Failed to generate Telegram link ({resp.status_code}).")
                 except Exception as e:
                     st.error(f"Error connecting Telegram: {e}")
 
@@ -3082,8 +3105,8 @@ def main():
                 
                 st.rerun()
         
-        # Render Telegram Bot connection panel in sidebar
-        render_telegram_sidebar(user)
+        # Render Telegram Bot connection panel in main area
+        render_telegram_panel(user)
 
         # Route to appropriate dashboard
         if user['role'] == 'superadmin':
