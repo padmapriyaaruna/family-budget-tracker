@@ -17,6 +17,22 @@ from sqlalchemy.pool import NullPool
 DATABASE_URL = os.getenv('DATABASE_URL')
 USE_POSTGRES = DATABASE_URL is not None
 
+
+def _normalize_pg_urls(url):
+    """Return (psycopg2_url, sqlalchemy_url) ensuring psycopg2 driver is always used."""
+    if not url:
+        return url, url
+    base = url
+    for prefix in ("postgresql+psycopg2://", "postgresql+psycopg://", "postgres://"):
+        if base.startswith(prefix):
+            base = "postgresql://" + base[len(prefix):]
+            break
+    sa_url = "postgresql+psycopg2://" + base[len("postgresql://"):] if base.startswith("postgresql://") else base
+    return base, sa_url
+
+
+PG_CONN_URL, SA_DATABASE_URL = _normalize_pg_urls(DATABASE_URL)
+
 if USE_POSTGRES:
     print("🐘 PostgreSQL detected via DATABASE_URL")
 else:
@@ -31,13 +47,13 @@ class MultiUserDB:
         
         if USE_POSTGRES:
             # psycopg2 for regular queries
-            self.conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+            self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor)
             self.conn.autocommit = False
             print("✅ Connected to PostgreSQL")
             
             # SQLAlchemy engine for pandas queries (fixes connection issues)
             self.engine = create_engine(
-                DATABASE_URL,
+                SA_DATABASE_URL,
                 poolclass=NullPool,  # No pooling for serverless
                 connect_args={"sslmode": "require"}
             )
@@ -65,7 +81,7 @@ class MultiUserDB:
                 print("Connection lost, reconnecting...")
                 import psycopg2
                 from psycopg2.extras import RealDictCursor
-                self.conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+                self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor)
                 self.conn.autocommit = False
                 print("✅ Reconnected to PostgreSQL")
     
@@ -92,7 +108,7 @@ class MultiUserDB:
                     if self.use_postgres:
                         import psycopg2
                         from psycopg2.extras import RealDictCursor
-                        self.conn = psycopg2.connect(self.db_path if self.db_path else DATABASE_URL, cursor_factory=RealDictCursor)
+                        self.conn = psycopg2.connect(self.db_path if self.db_path else PG_CONN_URL, cursor_factory=RealDictCursor)
                         self.conn.autocommit = False
                         print("✅ Reconnected to PostgreSQL")
                     else:
