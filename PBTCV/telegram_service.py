@@ -31,6 +31,30 @@ DEFAULT_CATEGORIES = [
     "Other",
 ]
 
+SUBCATEGORY_OPTIONS = [
+    "Investment",
+    "Food - Online",
+    "Food - Hotel",
+    "Grocery - Online",
+    "Grocery - Offline",
+    "School Fee",
+    "Extra-Curricular",
+    "Co-Curricular",
+    "House Rent",
+    "Maintenance",
+    "Vehicle",
+    "Gadgets",
+    "Others",
+]
+
+PAYMENT_MODE_OPTIONS = [
+    "UPI",
+    "Credit Card",
+    "Debit Card",
+    "Netbanking",
+    "Cash",
+]
+
 WEB_APP_URL = "https://family-budget-tracker.onrender.com"
 
 _cached_bot_username: Optional[str] = None
@@ -41,6 +65,10 @@ class ParsedExpense(BaseModel):
     amount: Optional[float] = Field(default=None, description="Numeric expense amount if present")
     comment: Optional[str] = Field(default=None, description="Short description/note for the expense")
     date: Optional[str] = Field(default=None, description="Date in YYYY-MM-DD format if mentioned")
+    payment_mode: Optional[str] = Field(
+        default=None,
+        description="Payment mode if mentioned: UPI, Credit Card, Debit Card, Netbanking, or Cash",
+    )
     payment_details: Optional[str] = Field(default=None, description="Bank, card, or UPI details if mentioned")
 
 
@@ -107,6 +135,16 @@ def answer_callback_query(callback_query_id: str, text: Optional[str] = None) ->
         print(f"⚠️ Telegram answerCallbackQuery exception: {e}")
 
 
+def _normalize_payment_mode(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    val = raw.strip().lower()
+    for mode in PAYMENT_MODE_OPTIONS:
+        if mode.lower() == val:
+            return mode
+    return None
+
+
 def parse_expense_with_gemini(text: str) -> Dict[str, Any]:
     """Use Gemini 2.5 Flash structured JSON output to extract expense fields."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -122,6 +160,7 @@ def parse_expense_with_gemini(text: str) -> Dict[str, Any]:
                 "- amount: numeric value if clearly stated, else null.\n"
                 "- comment: concise description of what the expense was for (e.g. 'eb bill', 'coffee'), or null.\n"
                 "- date: YYYY-MM-DD if the message mentions a date or relative day (e.g. today, yesterday), else null.\n"
+                "- payment_mode: one of 'UPI', 'Credit Card', 'Debit Card', 'Netbanking', 'Cash' ONLY if explicitly mentioned, else null.\n"
                 "- payment_details: bank/card/UPI name if mentioned (e.g. 'HDFC', 'ICICI'), else null.\n\n"
                 f"User message: {text}"
             )
@@ -139,6 +178,7 @@ def parse_expense_with_gemini(text: str) -> Dict[str, Any]:
                 "amount": float(parsed["amount"]) if parsed.get("amount") is not None else None,
                 "comment": (parsed.get("comment") or "").strip() or None,
                 "date": _normalize_date(parsed.get("date")),
+                "payment_mode": _normalize_payment_mode(parsed.get("payment_mode")),
                 "payment_details": (parsed.get("payment_details") or "").strip() or None,
             }
         except Exception as e:
@@ -155,6 +195,7 @@ def parse_expense_with_gemini(text: str) -> Dict[str, Any]:
         "amount": amount_val,
         "comment": cleaned_comment,
         "date": None,
+        "payment_mode": None,
         "payment_details": None,
     }
 
@@ -210,7 +251,7 @@ def _prompt_next_missing_field(
     draft: Dict[str, Any],
     recalculate_cb: Optional[Callable[[int, str, int, int], None]] = None,
 ) -> None:
-    """Check required fields in order: amount -> category -> payment_details -> date."""
+    """Prompt missing expense columns in order: amount -> category -> subcategory -> payment_mode -> payment_details -> date -> comment."""
     if draft.get("amount") is None:
         draft["awaiting_field"] = "amount"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
@@ -224,7 +265,29 @@ def _prompt_next_missing_field(
         buttons = [(cat, f"cat_i:{idx}") for idx, cat in enumerate(categories[:24])]
         send_message(
             chat_id,
-            "📂 Select a <b>category</b>:",
+            "📂 Select a <b>Category</b>:",
+            reply_markup=_build_inline_keyboard(buttons, columns=2),
+        )
+        return
+
+    if not draft.get("subcategory"):
+        draft["awaiting_field"] = "subcategory"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        buttons = [(sub, f"sub_i:{idx}") for idx, sub in enumerate(SUBCATEGORY_OPTIONS)]
+        send_message(
+            chat_id,
+            "🏷️ Select a <b>Subcategory</b>:",
+            reply_markup=_build_inline_keyboard(buttons, columns=2),
+        )
+        return
+
+    if not draft.get("payment_mode"):
+        draft["awaiting_field"] = "payment_mode"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        buttons = [(mode, f"pmode_i:{idx}") for idx, mode in enumerate(PAYMENT_MODE_OPTIONS)]
+        send_message(
+            chat_id,
+            "💳 Select <b>Payment Mode</b>:",
             reply_markup=_build_inline_keyboard(buttons, columns=2),
         )
         return
@@ -237,7 +300,7 @@ def _prompt_next_missing_field(
         buttons.append(("✏️ Type Other", "bank:__other__"))
         send_message(
             chat_id,
-            "🏦 Select <b>Paid from Bank</b> (or tap <i>Type Other</i>):",
+            "🏦 Select <b>Payment Details</b> (Bank / Card / UPI ID) or tap <i>Type Other</i>:",
             reply_markup=_build_inline_keyboard(buttons, columns=2),
         )
         return
@@ -251,25 +314,45 @@ def _prompt_next_missing_field(
         ]
         send_message(
             chat_id,
-            "📅 Select the <b>date</b> (or type one like <code>DD-MM-YYYY</code>):",
+            "📅 Select the <b>Date</b> (or type one like <code>DD-MM-YYYY</code>):",
             reply_markup=_build_inline_keyboard(buttons, columns=2),
         )
         return
 
-    # All required fields present -> save to public.expenses
+    # Comment: required if subcategory == "Others", optional (with Skip) otherwise
+    comment_val = draft.get("comment")
+    is_others = (draft.get("subcategory") == "Others")
+    if comment_val is None or (is_others and str(comment_val).strip() == ""):
+        draft["awaiting_field"] = "comment"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        if is_others:
+            send_message(chat_id, "📝 Please enter a <b>Comment</b> (required for <i>Others</i>):")
+        else:
+            send_message(
+                chat_id,
+                "📝 Enter a <b>Comment</b> (or tap <i>Skip</i>):",
+                reply_markup=_build_inline_keyboard([("⏭️ Skip", "comment:__skip__")], columns=1),
+            )
+        return
+
+    # All fields present -> save to public.expenses
     date_str = _normalize_date(str(draft["date"])) or datetime.now().strftime("%Y-%m-%d")
     amount_val = float(draft["amount"])
     category_val = str(draft["category"])
+    subcategory_val = str(draft["subcategory"])
+    payment_mode_val = str(draft["payment_mode"])
     payment_details_val = str(draft["payment_details"])
-    comment_val = draft.get("comment")
+    final_comment = str(comment_val).strip() or None
 
     saved = db.add_telegram_expense(
         user_id=user_id,
         date_str=date_str,
         category=category_val,
         amount=amount_val,
-        comment=comment_val,
+        comment=final_comment,
         payment_details=payment_details_val,
+        subcategory=subcategory_val,
+        payment_mode=payment_mode_val,
     )
     if not saved:
         send_message(chat_id, "⚠️ Failed to save the expense. Please try again or use /cancel.")
@@ -284,14 +367,16 @@ def _prompt_next_missing_field(
 
     db.delete_pending_expense(chat_id)
 
-    comment_display = html.escape(comment_val) if comment_val else "—"
+    comment_display = html.escape(final_comment) if final_comment else "—"
     summary = (
         "✅ <b>Expense Saved!</b>\n\n"
         f"• <b>Amount:</b> ₹{amount_val:,.2f}\n"
         f"• <b>Category:</b> {html.escape(category_val)}\n"
-        f"• <b>Comment:</b> {comment_display}\n"
-        f"• <b>Bank:</b> {html.escape(payment_details_val)}\n"
-        f"• <b>Date:</b> {html.escape(date_str)}"
+        f"• <b>Subcategory:</b> {html.escape(subcategory_val)}\n"
+        f"• <b>Payment Mode:</b> {html.escape(payment_mode_val)}\n"
+        f"• <b>Payment Details:</b> {html.escape(payment_details_val)}\n"
+        f"• <b>Date:</b> {html.escape(date_str)}\n"
+        f"• <b>Comment:</b> {comment_display}"
     )
     send_message(chat_id, summary)
 
@@ -386,6 +471,8 @@ def process_telegram_update(
             "amount": float(pending["amount"]) if pending.get("amount") is not None else None,
             "date": pending.get("date"),
             "category": pending.get("category"),
+            "subcategory": pending.get("subcategory"),
+            "payment_mode": pending.get("payment_mode"),
             "payment_details": pending.get("payment_details"),
             "comment": pending.get("comment"),
             "awaiting_field": awaiting,
@@ -407,6 +494,12 @@ def process_telegram_update(
             draft["date"] = normalized
         elif awaiting == "category":
             draft["category"] = text
+        elif awaiting == "subcategory":
+            draft["subcategory"] = text
+        elif awaiting == "payment_mode":
+            draft["payment_mode"] = _normalize_payment_mode(text) or text
+        elif awaiting == "comment":
+            draft["comment"] = text
 
         _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)
         return
@@ -418,6 +511,8 @@ def process_telegram_update(
         "amount": parsed.get("amount"),
         "date": parsed.get("date"),
         "category": None,
+        "subcategory": None,
+        "payment_mode": parsed.get("payment_mode"),
         "payment_details": parsed.get("payment_details"),
         "comment": parsed.get("comment"),
         "awaiting_field": None,
@@ -464,6 +559,8 @@ def _handle_callback_query(
         "amount": float(pending["amount"]) if pending.get("amount") is not None else None,
         "date": pending.get("date"),
         "category": pending.get("category"),
+        "subcategory": pending.get("subcategory"),
+        "payment_mode": pending.get("payment_mode"),
         "payment_details": pending.get("payment_details"),
         "comment": pending.get("comment"),
         "awaiting_field": pending.get("awaiting_field"),
@@ -477,10 +574,24 @@ def _handle_callback_query(
                 draft["category"] = categories[idx]
         except (ValueError, IndexError):
             pass
+    elif data.startswith("sub_i:"):
+        try:
+            idx = int(data.split(":", 1)[1])
+            if 0 <= idx < len(SUBCATEGORY_OPTIONS):
+                draft["subcategory"] = SUBCATEGORY_OPTIONS[idx]
+        except (ValueError, IndexError):
+            pass
+    elif data.startswith("pmode_i:"):
+        try:
+            idx = int(data.split(":", 1)[1])
+            if 0 <= idx < len(PAYMENT_MODE_OPTIONS):
+                draft["payment_mode"] = PAYMENT_MODE_OPTIONS[idx]
+        except (ValueError, IndexError):
+            pass
     elif data == "bank:__other__":
         draft["awaiting_field"] = "payment_details"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
-        send_message(chat_id, "✏️ Please type the <b>bank / payment details</b>:")
+        send_message(chat_id, "✏️ Please type the <b>Payment Details</b> (Bank / Card / UPI ID):")
         return
     elif data.startswith("bank_i:"):
         try:
@@ -494,5 +605,7 @@ def _handle_callback_query(
         draft["date"] = datetime.now().strftime("%Y-%m-%d")
     elif data == "date:yesterday":
         draft["date"] = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    elif data == "comment:__skip__":
+        draft["comment"] = ""
 
     _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)

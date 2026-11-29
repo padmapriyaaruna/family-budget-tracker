@@ -20,8 +20,15 @@ CREATE TABLE IF NOT EXISTS public.pending_expenses (
     amount NUMERIC,
     date TEXT,
     category TEXT,
+    subcategory TEXT,
+    payment_mode TEXT,
     payment_details TEXT,
     comment TEXT,
     awaiting_field TEXT,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+ALTER TABLE public.pending_expenses
+    ADD COLUMN IF NOT EXISTS subcategory TEXT;
+ALTER TABLE public.pending_expenses
+    ADD COLUMN IF NOT EXISTS payment_mode TEXT;

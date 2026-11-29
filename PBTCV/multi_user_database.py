@@ -2410,12 +2410,16 @@ class MultiUserDB:
                         amount NUMERIC,
                         date TEXT,
                         category TEXT,
+                        subcategory TEXT,
+                        payment_mode TEXT,
                         payment_details TEXT,
                         comment TEXT,
                         awaiting_field TEXT,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
+                self._execute(cursor, "ALTER TABLE public.pending_expenses ADD COLUMN IF NOT EXISTS subcategory TEXT")
+                self._execute(cursor, "ALTER TABLE public.pending_expenses ADD COLUMN IF NOT EXISTS payment_mode TEXT")
             else:
                 cursor.execute("PRAGMA table_info(users)")
                 columns = [column[1] for column in cursor.fetchall()]
@@ -2438,12 +2442,20 @@ class MultiUserDB:
                         amount REAL,
                         date TEXT,
                         category TEXT,
+                        subcategory TEXT,
+                        payment_mode TEXT,
                         payment_details TEXT,
                         comment TEXT,
                         awaiting_field TEXT,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
+                cursor.execute("PRAGMA table_info(pending_expenses)")
+                pe_cols = [column[1] for column in cursor.fetchall()]
+                if 'subcategory' not in pe_cols:
+                    cursor.execute("ALTER TABLE pending_expenses ADD COLUMN subcategory TEXT")
+                if 'payment_mode' not in pe_cols:
+                    cursor.execute("ALTER TABLE pending_expenses ADD COLUMN payment_mode TEXT")
             self.conn.commit()
         except Exception as e:
             print(f"⚠️ Telegram migration error: {str(e)}")
@@ -2571,7 +2583,7 @@ class MultiUserDB:
             cursor = self.conn.cursor()
             self._execute(
                 cursor,
-                """SELECT chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field
+                """SELECT chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field
                    FROM pending_expenses WHERE chat_id = ?""",
                 (chat_id,)
             )
@@ -2587,9 +2599,11 @@ class MultiUserDB:
                 "amount": row[3],
                 "date": row[4],
                 "category": row[5],
-                "payment_details": row[6],
-                "comment": row[7],
-                "awaiting_field": row[8]
+                "subcategory": row[6],
+                "payment_mode": row[7],
+                "payment_details": row[8],
+                "comment": row[9],
+                "awaiting_field": row[10]
             }
         except Exception as e:
             print(f"Error getting pending expense: {str(e)}")
@@ -2603,6 +2617,8 @@ class MultiUserDB:
         amount=None,
         date=None,
         category=None,
+        subcategory=None,
+        payment_mode=None,
         payment_details=None,
         comment=None,
         awaiting_field=None
@@ -2615,34 +2631,38 @@ class MultiUserDB:
                 cursor,
                 """
                 INSERT INTO pending_expenses
-                    (chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(chat_id) DO UPDATE SET
                     user_id = excluded.user_id,
                     last_update_id = excluded.last_update_id,
                     amount = excluded.amount,
                     date = excluded.date,
                     category = excluded.category,
+                    subcategory = excluded.subcategory,
+                    payment_mode = excluded.payment_mode,
                     payment_details = excluded.payment_details,
                     comment = excluded.comment,
                     awaiting_field = excluded.awaiting_field,
                     updated_at = CURRENT_TIMESTAMP
                 """ if not self.use_postgres else """
                 INSERT INTO public.pending_expenses
-                    (chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                    (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
                 ON CONFLICT (chat_id) DO UPDATE SET
                     user_id = EXCLUDED.user_id,
                     last_update_id = EXCLUDED.last_update_id,
                     amount = EXCLUDED.amount,
                     date = EXCLUDED.date,
                     category = EXCLUDED.category,
+                    subcategory = EXCLUDED.subcategory,
+                    payment_mode = EXCLUDED.payment_mode,
                     payment_details = EXCLUDED.payment_details,
                     comment = EXCLUDED.comment,
                     awaiting_field = EXCLUDED.awaiting_field,
                     updated_at = CURRENT_TIMESTAMP
                 """,
-                (chat_id, user_id, last_update_id, amount, date, category, payment_details, comment, awaiting_field)
+                (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field)
             )
             self.conn.commit()
             return True
@@ -2701,7 +2721,17 @@ class MultiUserDB:
             print(f"Error getting distinct payment_details: {str(e)}")
             return []
 
-    def add_telegram_expense(self, user_id, date_str, category, amount, comment=None, payment_details=None):
+    def add_telegram_expense(
+        self,
+        user_id,
+        date_str,
+        category,
+        amount,
+        comment=None,
+        payment_details=None,
+        subcategory=None,
+        payment_mode=None
+    ):
         """Insert a completed Telegram expense with explicit year and month"""
         try:
             self._ensure_connection()
@@ -2711,9 +2741,9 @@ class MultiUserDB:
             cursor = self.conn.cursor()
             self._execute(
                 cursor,
-                """INSERT INTO expenses (user_id, date, category, amount, comment, year, month, payment_details)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (user_id, date_str, category, float(amount), comment, year, month, payment_details)
+                """INSERT INTO expenses (user_id, date, category, subcategory, amount, comment, year, month, payment_mode, payment_details)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (user_id, date_str, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details)
             )
             self.conn.commit()
             return True
