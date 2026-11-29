@@ -135,7 +135,11 @@ def _fetch_api_token(email: str, password: str) -> bool:
         )
         if resp.status_code == 200:
             data = resp.json()
-            token = data.get("access_token")
+            token = (
+                (data.get("data") or {}).get("token")
+                or data.get("access_token")
+                or data.get("token")
+            )
             if token:
                 st.session_state.api_token = token
                 return True
