@@ -219,12 +219,30 @@ def _normalize_date(raw: Optional[str]) -> Optional[str]:
     return None
 
 
-def _build_category_options(db: Any, user_id: int) -> List[str]:
-    existing = db.get_user_distinct_categories(user_id) or []
+def _get_allocation_period(draft: Optional[Dict[str, Any]] = None) -> Tuple[int, int]:
+    """Return (year, month) from draft date if set, else the current month."""
+    if draft and draft.get("date"):
+        normalized = _normalize_date(str(draft["date"]))
+        if normalized:
+            dt = datetime.strptime(normalized, "%Y-%m-%d")
+            return dt.year, dt.month
+    now = datetime.now()
+    return now.year, now.month
+
+
+def _build_category_options(db: Any, user_id: int, draft: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Fetch only the current/target month's allocation categories for the user."""
+    year, month = _get_allocation_period(draft)
+    return db.get_categories(user_id, year, month) or []
+
+
+def _build_subcategory_options(db: Any, user_id: int) -> List[str]:
+    """Merge default subcategories with any custom subcategories previously used by the user."""
+    custom = db.get_user_distinct_subcategories(user_id) or []
     seen = set()
     merged: List[str] = []
-    for cat in list(existing) + DEFAULT_CATEGORIES:
-        cleaned = (cat or "").strip()
+    for sub in SUBCATEGORY_OPTIONS + list(custom):
+        cleaned = (sub or "").strip()
         if cleaned and cleaned.lower() not in seen:
             seen.add(cleaned.lower())
             merged.append(cleaned)
@@ -259,9 +277,19 @@ def _prompt_next_missing_field(
         return
 
     if not draft.get("category"):
+        categories = _build_category_options(db, user_id, draft)
+        if not categories:
+            year, month = _get_allocation_period(draft)
+            month_name = datetime(year, month, 1).strftime("%B")
+            db.delete_pending_expense(chat_id)
+            send_message(
+                chat_id,
+                f"⚠️ No allocation categories found for <b>{month_name} {year}</b>.\n"
+                f"Please create allocation categories first in the <b>Allocations</b> tab at {WEB_APP_URL}.",
+            )
+            return
         draft["awaiting_field"] = "category"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
-        categories = _build_category_options(db, user_id)
         buttons = [(cat, f"cat_i:{idx}") for idx, cat in enumerate(categories[:24])]
         send_message(
             chat_id,
@@ -273,10 +301,12 @@ def _prompt_next_missing_field(
     if not draft.get("subcategory"):
         draft["awaiting_field"] = "subcategory"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
-        buttons = [(sub, f"sub_i:{idx}") for idx, sub in enumerate(SUBCATEGORY_OPTIONS)]
+        subcategories = _build_subcategory_options(db, user_id)
+        buttons = [(sub, f"sub_i:{idx}") for idx, sub in enumerate(subcategories[:23])]
+        buttons.append(("✏️ Type Custom", "sub:__other__"))
         send_message(
             chat_id,
-            "🏷️ Select a <b>Subcategory</b>:",
+            "🏷️ Select a <b>Subcategory</b> (or tap <i>Type Custom</i>):",
             reply_markup=_build_inline_keyboard(buttons, columns=2),
         )
         return
@@ -569,16 +599,22 @@ def _handle_callback_query(
     if data.startswith("cat_i:"):
         try:
             idx = int(data.split(":", 1)[1])
-            categories = _build_category_options(db, user_id)
+            categories = _build_category_options(db, user_id, draft)
             if 0 <= idx < len(categories):
                 draft["category"] = categories[idx]
         except (ValueError, IndexError):
             pass
+    elif data == "sub:__other__":
+        draft["awaiting_field"] = "subcategory"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        send_message(chat_id, "✏️ Please type the <b>Subcategory</b> name:")
+        return
     elif data.startswith("sub_i:"):
         try:
             idx = int(data.split(":", 1)[1])
-            if 0 <= idx < len(SUBCATEGORY_OPTIONS):
-                draft["subcategory"] = SUBCATEGORY_OPTIONS[idx]
+            subcategories = _build_subcategory_options(db, user_id)
+            if 0 <= idx < len(subcategories):
+                draft["subcategory"] = subcategories[idx]
         except (ValueError, IndexError):
             pass
     elif data.startswith("pmode_i:"):

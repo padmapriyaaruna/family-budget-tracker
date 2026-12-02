@@ -112,6 +112,38 @@ if 'budget_month' not in st.session_state:
     st.session_state.budget_month = datetime.now().month
 
 
+DEFAULT_SUBCATEGORIES = [
+    "Investment",
+    "Food - Online",
+    "Food - Hotel",
+    "Grocery - Online",
+    "Grocery - Offline",
+    "School Fee",
+    "Extra-Curricular",
+    "Co-Curricular",
+    "House Rent",
+    "Maintenance",
+    "Vehicle",
+    "Gadgets",
+    "Others",
+]
+CUSTOM_SUBCATEGORY_OPTION = "➕ Add Custom Subcategory..."
+
+
+def _get_subcategory_options(user_id: int) -> list:
+    """Merge default subcategories with user's previously saved custom subcategories."""
+    custom = db.get_user_distinct_subcategories(user_id) or []
+    seen = set()
+    merged = []
+    for sub in DEFAULT_SUBCATEGORIES + list(custom):
+        cleaned = (sub or "").strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            merged.append(cleaned)
+    merged.append(CUSTOM_SUBCATEGORY_OPTION)
+    return merged
+
+
 def _get_api_base_url() -> str:
     """Resolve backend API base URL from environment or Streamlit secrets."""
     env_url = os.getenv("API_BASE_URL") or os.getenv("BACKEND_API_URL")
@@ -1708,9 +1740,13 @@ def show_member_expense_tracking(user_id):
                     expense_category = st.selectbox("Category", options=categories)
                     expense_amount = st.number_input(f"Amount ({config.CURRENCY_SYMBOL})", min_value=0.0, step=10.0)
                     
-                    # Subcategory dropdown
-                    subcategory_options = ["Investment", "Food - Online", "Food - Hotel", "Grocery - Online", "Grocery - Offline", "School Fee", "Extra-Curricular", "Co-Curricular", "House Rent", "Maintenance", "Vehicle", "Gadgets", "Others"]
+                    # Subcategory dropdown (includes saved custom subcategories + option to add new)
+                    subcategory_options = _get_subcategory_options(user_id)
                     expense_subcategory = st.selectbox("Subcategory", options=subcategory_options)
+                    custom_subcategory = st.text_input(
+                        "Custom Subcategory",
+                        placeholder="Enter new subcategory if '➕ Add Custom Subcategory...' is selected"
+                    )
                     
                     # Payment Mode dropdown
                     payment_mode_options = ["UPI", "Credit Card", "Debit Card", "Netbanking", "Cash"]
@@ -1724,12 +1760,19 @@ def show_member_expense_tracking(user_id):
                     submit_expense = st.form_submit_button("➕ Add Expense", use_container_width=True)
                     
                     if submit_expense and expense_category and expense_amount > 0:
+                        final_subcategory = (
+                            custom_subcategory.strip()
+                            if expense_subcategory == CUSTOM_SUBCATEGORY_OPTION
+                            else expense_subcategory
+                        )
+                        if expense_subcategory == CUSTOM_SUBCATEGORY_OPTION and not final_subcategory:
+                            st.error("⚠️ Please enter a custom subcategory name")
                         # Conditional validation: Comment required if subcategory is "Others"
-                        if expense_subcategory == "Others" and (not expense_comment or expense_comment.strip() == ""):
+                        elif final_subcategory == "Others" and (not expense_comment or expense_comment.strip() == ""):
                             st.error("⚠️ Comment is required when subcategory is 'Others'")
                         else:
                             if db.add_expense(user_id, expense_date.strftime(config.DATE_FORMAT), 
-                                            expense_category, expense_amount, expense_comment, expense_subcategory, expense_payment_mode, expense_payment_details):
+                                            expense_category, expense_amount, expense_comment, final_subcategory, expense_payment_mode, expense_payment_details):
                                 st.success(f"✅ Added expense: {config.CURRENCY_SYMBOL}{expense_amount:,.2f}")
                                 st.cache_resource.clear()
                                 st.rerun()
@@ -1898,10 +1941,15 @@ def show_member_expense_tracking(user_id):
                                     new_amount = st.number_input("Amount", value=float(selected_row['amount']), min_value=0.0, step=10.0, key=f"edit_exp_amt_{expense_id}")
                                     
                                     # Subcategory dropdown
-                                    subcategory_options = ["Investment", "Food - Online", "Food - Hotel", "Grocery - Online", "Grocery - Offline", "School Fee", "Extra-Curricular", "Co-Curricular", "House Rent", "Maintenance", "Vehicle", "Gadgets", "Others"]
+                                    subcategory_options = _get_subcategory_options(user_id)
                                     current_subcategory = selected_row.get('subcategory', None) or "Investment"
                                     subcat_index = subcategory_options.index(current_subcategory) if current_subcategory in subcategory_options else 0
                                     new_subcategory = st.selectbox("Subcategory", options=subcategory_options, index=subcat_index, key=f"edit_exp_subcat_{expense_id}")
+                                    new_custom_subcategory = st.text_input(
+                                        "Custom Subcategory",
+                                        placeholder="Enter new subcategory if '➕ Add Custom Subcategory...' is selected",
+                                        key=f"edit_exp_custom_subcat_{expense_id}"
+                                    )
                                     
                                     # Payment Mode dropdown
                                     payment_mode_options = ["UPI", "Credit Card", "Debit Card", "Netbanking", "Cash"]
@@ -1917,8 +1965,15 @@ def show_member_expense_tracking(user_id):
                                     
                                     col_a, col_b = st.columns(2)
                                     if col_a.button("💾 Save Changes", key=f"save_exp_{expense_id}"):
+                                        final_new_subcategory = (
+                                            new_custom_subcategory.strip()
+                                            if new_subcategory == CUSTOM_SUBCATEGORY_OPTION
+                                            else new_subcategory
+                                        )
                                         # Conditional validation: Comment required if subcategory is "Others"
-                                        if new_subcategory == "Others" and (not new_comment or new_comment.strip() == ""):
+                                        if new_subcategory == CUSTOM_SUBCATEGORY_OPTION and not final_new_subcategory:
+                                            st.error("⚠️ Please enter a custom subcategory name")
+                                        elif final_new_subcategory == "Others" and (not new_comment or new_comment.strip() == ""):
                                             st.error("⚠️ Comment is required when subcategory is 'Others'")
                                         elif new_amount <= 0:
                                             st.error("Amount must be greater than 0")
@@ -1928,7 +1983,7 @@ def show_member_expense_tracking(user_id):
                                             old_category = selected_row['category']
                                             old_amount = float(selected_row['amount'])
                                             if db.update_expense(expense_id, user_id, new_date.strftime(config.DATE_FORMAT), 
-                                                               new_category, new_amount, old_category, old_amount, new_comment, new_subcategory, None, new_payment_mode, new_payment_details):
+                                                               new_category, new_amount, old_category, old_amount, new_comment, final_new_subcategory, None, new_payment_mode, new_payment_details):
                                                 st.success("✅ Updated successfully!")
                                                 st.cache_resource.clear()
                                                 st.rerun()

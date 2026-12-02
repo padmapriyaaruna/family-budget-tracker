@@ -1,0 +1,102 @@
+# Family Budget Tracker — Telegram Bot Integration
+## 2. Detailed Developer Plan (Theoretical & Architectural Design)
+
+### 2.1 System Components & Responsibilities
+1. **Database Layer (`multi_user_database.py` + `migrations/telegram_integration.sql`)**
+   - Manages PostgreSQL (`psycopg2` + SQLAlchemy `NullPool`) and SQLite (local dev/testing).
+   - Auto-migrates schema idempotently on startup (`_migrate_telegram_tables()`).
+   - Persists short-lived link tokens and multi-turn conversation drafts (`pending_expenses`).
+2. **Bot & AI Service (`telegram_service.py`)**
+   - Stateless webhook processor backed by `pending_expenses` state in PostgreSQL.
+   - Integrates with Telegram Bot API (`getMe`, `sendMessage`, `answerCallbackQuery`) via `httpx`.
+   - Integrates with Google Gemini (`gemini-2.5-flash`) using structured JSON schema (`ParsedExpense`).
+3. **API Layer (`api.py` — FastAPI)**
+   - Exposes JWT-protected endpoints for Streamlit (`/api/telegram/status`, `/api/telegram/link-token`, `/api/telegram/unlink`).
+   - Exposes secret-token-protected webhook endpoint (`POST /api/telegram-webhook`).
+   - Exposes DB-free keep-alive endpoint (`GET /health`).
+4. **Frontend Layer (`family_expense_tracker.py` — Streamlit)**
+   - Captures backend JWT on login (`_fetch_api_token`) and renders `render_telegram_panel()` in the main area.
+
+---
+
+### 2.2 End-to-End Sequence Flows
+
+#### A. Account Linking Flow
+```mermaid
+sequenceDiagram
+    participant U as User (Browser)
+    participant ST as Streamlit App
+    participant API as FastAPI Backend
+    participant DB as Neon PostgreSQL
+    participant TG as Telegram App / API
+
+    U->>ST: Clicks "Connect Telegram"
+    ST->>API: POST /api/telegram/link-token (Bearer JWT)
+    API->>DB: INSERT telegram_link_tokens (10-min TTL)
+    API->>TG: GET /getMe (cached bot_username)
+    API-->>ST: {"deep_link": "https://t.me/<bot>?start=<token>"}
+    ST-->>U: Shows link button + /start <token> fallback
+    U->>TG: Sends /start <token>
+    TG->>API: POST /api/telegram-webhook
+    API->>DB: Validate & delete token, set users.telegram_chat_id
+    API->>TG: sendMessage ("Account linked!")
+```
+
+#### B. Expense Logging & Slot-Filling Flow
+```mermaid
+sequenceDiagram
+    participant U as User (Telegram)
+    participant API as FastAPI Webhook
+    participant AI as Gemini 2.5 Flash
+    participant DB as Neon PostgreSQL
+
+    U->>API: "878 for eb bill"
+    API->>DB: Lookup user by chat_id & check pending_expenses
+    API->>AI: Extract {amount, comment, date, payment_mode, payment_details}
+    API->>DB: Upsert pending_expenses (awaiting_field='category')
+    API-->>U: Inline Keyboard: Categories (DB + defaults)
+    U->>API: callback_query (cat_i:0)
+    API->>DB: Update category, set awaiting_field='subcategory'
+    API-->>U: Inline Keyboard: Subcategories
+    U->>API: callback_query (sub_i:...) -> payment_mode -> payment_details -> date -> comment
+    API->>DB: INSERT public.expenses (with computed year, month)
+    API->>API: recalculate_allocation_for_category()
+    API->>DB: DELETE pending_expenses row
+    API-->>U: "✅ Expense Saved!" summary
+```
+
+---
+
+### 2.3 Database Design & Idempotency
+1. **`public.users.telegram_chat_id` (`BIGINT UNIQUE`)**
+   - Nullable; enforces 1-to-1 mapping between a Telegram chat and a user account.
+   - Linking a chat automatically clears any stale link to that `chat_id` before binding the new `user_id`.
+2. **`public.telegram_link_tokens`**
+   - `token TEXT PRIMARY KEY`, `user_id INTEGER REFERENCES users(id) ON DELETE CASCADE`, `expires_at TIMESTAMP NOT NULL`.
+   - Single-use: deleted immediately upon consumption or expiration check.
+3. **`public.pending_expenses`**
+   - `chat_id BIGINT PRIMARY KEY` ensures at most one active draft per chat.
+   - Stores partial slots (`amount`, `date`, `category`, `subcategory`, `payment_mode`, `payment_details`, `comment`) and `awaiting_field` so multi-turn conversations survive Render container restarts.
+   - `last_update_id BIGINT` paired with an in-memory `deque(maxlen=1000)` prevents duplicate processing on Telegram webhook retries.
+
+---
+
+### 2.4 Slot-Filling State Machine
+Fields are validated and prompted in deterministic order:
+1. **`amount`**: Numeric `> 0`. Parsed by Gemini or regex; if missing, prompts text input.
+2. **`category`**: Strictly fetched from `public.allocations` for the user's current (or target expense date's) `year` and `month` via `db.get_categories(user_id, year, month)`. If no allocations exist for that period, the bot prompts the user to create them in the Allocations tab first.
+3. **`subcategory`**: Base 13-option list merged with any custom subcategories previously saved by the user (`db.get_user_distinct_subcategories(user_id)`). In Streamlit, users can select `➕ Add Custom Subcategory...` and type a new value; in Telegram, users can tap `✏️ Type Custom` (`sub:__other__`) and reply with text. Either way, it persists in `expenses.subcategory` and automatically appears in both apps thereafter.
+4. **`payment_mode`**: Fixed 5-option inline keyboard (`UPI`, `Credit Card`, `Debit Card`, `Netbanking`, `Cash`).
+5. **`payment_details`**: Distinct recent `expenses.payment_details` for `user_id` (up to 8) + `✏️ Type Other` free-text mode.
+6. **`date`**: `[ Today ]` / `[ Yesterday ]` buttons or typed date (`DD-MM-YYYY`, `YYYY-MM-DD`, etc.), normalized to `YYYY-MM-DD` (`config.DATE_FORMAT`).
+7. **`comment`**: Required if `subcategory == "Others"`; otherwise optional with a `⏭️ Skip` button.
+
+*Callback Data Constraint:* Telegram limits `callback_data` to 64 bytes UTF-8. Indexed tokens (`cat_i:<idx>`, `sub_i:<idx>`, `pmode_i:<idx>`, `bank_i:<idx>`) are used instead of raw strings to guarantee payloads never exceed 64 bytes.
+
+---
+
+### 2.5 Security & Concurrency Model
+- **Webhook Authentication:** `X-Telegram-Bot-Api-Secret-Token` compared via `hmac.compare_digest` against `TELEGRAM_WEBHOOK_SECRET` (`403 Forbidden` on failure).
+- **User Authorization:** Every non-command message/callback verifies `chat_id` exists in `public.users`. Unlinked users are directed to `https://family-budget-tracker.onrender.com`.
+- **Thread Safety:** `MultiUserDB` holds a single `psycopg2` connection (`self.conn`); `api.py` serializes webhook updates with `threading.Lock()` (`_telegram_webhook_lock`) to prevent concurrent cursor corruption.
+- **SQLAlchemy Driver Normalization:** `_normalize_pg_urls()` ensures `create_engine()` always uses `postgresql+psycopg2://` while `psycopg2.connect()` receives `postgresql://`.

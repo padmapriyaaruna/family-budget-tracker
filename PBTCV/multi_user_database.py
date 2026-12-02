@@ -2700,6 +2700,22 @@ class MultiUserDB:
             print(f"Error getting distinct categories: {str(e)}")
             return []
 
+    def get_user_distinct_subcategories(self, user_id):
+        """Return distinct existing subcategories from expenses for a user"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                "SELECT DISTINCT subcategory FROM expenses WHERE user_id = ? AND subcategory IS NOT NULL AND TRIM(subcategory) != '' ORDER BY subcategory ASC",
+                (user_id,)
+            )
+            rows = cursor.fetchall()
+            return [r['subcategory'] if isinstance(r, dict) else r[0] for r in rows]
+        except Exception as e:
+            print(f"Error getting distinct subcategories: {str(e)}")
+            return []
+
     def get_user_distinct_payment_details(self, user_id, limit=8):
         """Return distinct recent payment_details from expenses for a user"""
         try:

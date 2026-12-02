@@ -1,0 +1,137 @@
+# Family Budget Tracker — Telegram Bot Integration
+## 3. Developer Technical Document (End-to-End Setup & Operations)
+
+### 3.1 Repository & File Inventory
+| File | Purpose |
+|---|---|
+| [migrations/telegram_integration.sql](file:///c:/AntiGravity_Projects/PBTCV/migrations/telegram_integration.sql) | Standalone idempotent PostgreSQL DDL for Neon |
+| [multi_user_database.py](file:///c:/AntiGravity_Projects/PBTCV/multi_user_database.py) | `_normalize_pg_urls()`, `_migrate_telegram_tables()`, `get_user_distinct_subcategories()`, and Telegram CRUD methods |
+| [telegram_service.py](file:///c:/AntiGravity_Projects/PBTCV/telegram_service.py) | Telegram Bot API client, Gemini 2.5 Flash parser, allocation-scoped category prompts, and slot-filling state machine |
+| [api.py](file:///c:/AntiGravity_Projects/PBTCV/api.py) | `/health`, `/api/telegram/status`, `/api/telegram/link-token`, `/api/telegram/unlink`, `/api/telegram-webhook` |
+| [family_expense_tracker.py](file:///c:/AntiGravity_Projects/PBTCV/family_expense_tracker.py) | `_fetch_api_token()`, `_get_api_headers()`, `render_telegram_panel()`, and dynamic custom subcategory support (`_get_subcategory_options()`) |
+| [requirements.txt](file:///c:/AntiGravity_Projects/PBTCV/requirements.txt) | Python dependencies (`pydantic>=2.0.0,<3.0.0`, `httpx>=0.27.0`, `google-genai>=1.0.0,<1.5.0`) |
+
+---
+
+### 3.2 Database Setup (Neon PostgreSQL)
+`_migrate_telegram_tables()` runs automatically when `MultiUserDB()` initializes on API/Streamlit startup. To apply or verify manually in the **Neon SQL Editor**, run [migrations/telegram_integration.sql](file:///c:/AntiGravity_Projects/PBTCV/migrations/telegram_integration.sql):
+
+```sql
+ALTER TABLE public.users
+    ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT UNIQUE;
+
+CREATE TABLE IF NOT EXISTS public.telegram_link_tokens (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS public.pending_expenses (
+    chat_id BIGINT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES public.users(id),
+    last_update_id BIGINT,
+    amount NUMERIC,
+    date TEXT,
+    category TEXT,
+    subcategory TEXT,
+    payment_mode TEXT,
+    payment_details TEXT,
+    comment TEXT,
+    awaiting_field TEXT,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE public.pending_expenses
+    ADD COLUMN IF NOT EXISTS subcategory TEXT;
+ALTER TABLE public.pending_expenses
+    ADD COLUMN IF NOT EXISTS payment_mode TEXT;
+```
+
+---
+
+### 3.3 Environment Variables Configuration
+
+#### A. Render API Service (`family-budget-api-seyi`)
+| Variable | Required | Description |
+|---|---|---|
+| `DATABASE_URL` | Yes | Neon PostgreSQL connection string |
+| `JWT_SECRET_KEY` | Yes | Secret key used to sign/verify JWT tokens |
+| `TELEGRAM_BOT_TOKEN` | Yes | Bot token from `@BotFather` |
+| `TELEGRAM_WEBHOOK_SECRET` | Yes | Random secret string sent in `X-Telegram-Bot-Api-Secret-Token` |
+| `GEMINI_API_KEY` | Yes | Google AI Studio key for `gemini-2.5-flash` |
+| `ALLOWED_ORIGINS` | Optional | `*` or comma-separated origins |
+
+#### B. Render Streamlit Service (`family-budget-tracker`)
+| Variable | Required | Description |
+|---|---|---|
+| `DATABASE_URL` | Yes | Neon PostgreSQL connection string |
+| `GEMINI_API_KEY` | Yes | Google AI Studio key for in-app chatbot |
+| `API_BASE_URL` | Optional | Defaults to `https://family-budget-api-seyi.onrender.com` |
+| `JWT_SECRET_KEY` | Optional | If shared with API, allows minting JWT without re-prompting password |
+
+---
+
+### 3.4 Python Dependencies (`requirements.txt`)
+Key dependency constraints verified with `pip install --dry-run -r requirements.txt`:
+- `fastapi==0.104.1` (requires `anyio<4.0.0`, compatible with Pydantic v2)
+- `pydantic>=2.0.0,<3.0.0` (required by `google-genai`)
+- `google-genai>=1.0.0,<1.5.0` (avoids `websockets>=15` / `anyio>=4` conflict with FastAPI 0.104.1)
+- `httpx>=0.27.0`
+- `psycopg2-binary>=2.9.9` & `sqlalchemy>=2.0.0`
+
+---
+
+### 3.5 Telegram Webhook Registration
+Run once (or whenever the API domain or `TELEGRAM_WEBHOOK_SECRET` changes):
+
+```bash
+curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
+  -d "url=https://family-budget-api-seyi.onrender.com/api/telegram-webhook" \
+  -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
+```
+
+Verify webhook status:
+```bash
+curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
+```
+
+---
+
+### 3.6 API Endpoint Reference
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `GET /health` | None | Returns `200 {"status": "ok"}` without DB query (for keep-alive) |
+| `GET /api/telegram/status` | Bearer JWT | Returns `{"connected": bool, "telegram_chat_id": int \| null}` |
+| `POST /api/telegram/link-token` | Bearer JWT | Generates 10-min token and returns `{"deep_link": "https://t.me/<bot>?start=<token>"}` |
+| `POST /api/telegram/unlink` | Bearer JWT | Clears `users.telegram_chat_id` and `pending_expenses` for current user |
+| `POST /api/telegram-webhook` | `X-Telegram-Bot-Api-Secret-Token` | Processes `/start`, `/whoami`, `/cancel`, text expenses, and `callback_query` |
+
+---
+
+### 3.7 Local Development & Verification Commands
+1. **Syntax check:**
+   ```powershell
+   python -m py_compile multi_user_database.py telegram_service.py api.py family_expense_tracker.py
+   ```
+2. **Run local API server:**
+   ```powershell
+   python api.py
+   ```
+3. **Run local Streamlit app:**
+   ```powershell
+   streamlit run streamlit_app.py
+   ```
+4. **Verify Render API health:**
+   ```powershell
+   curl https://family-budget-api-seyi.onrender.com/health
+   ```
+
+---
+
+### 3.8 Troubleshooting Playbook
+- **`No module named 'psycopg'`:** Ensure `multi_user_database.py` uses `_normalize_pg_urls()` so SQLAlchemy receives `postgresql+psycopg2://`.
+- **`ResolutionImpossible` during Render build:** Ensure `pydantic>=2.0.0,<3.0.0` and `google-genai>=1.0.0,<1.5.0` in `requirements.txt`.
+- **`Could not authenticate with API` in Streamlit:** Confirm `family-budget-api-seyi` is awake (`/health` returns `{"status": "ok"}`) and `_fetch_api_token()` reads `data["data"]["token"]` from `/api/auth/login`.
+- **`t.me` link unreachable in browser:** ISP/network block on `t.me`; open Telegram directly, search `@bdgttrac_bot`, and send the `/start <token>` command shown in the Streamlit UI.
+- **Bot stuck mid-expense:** Send `/cancel` in Telegram to clear `pending_expenses` and start fresh.

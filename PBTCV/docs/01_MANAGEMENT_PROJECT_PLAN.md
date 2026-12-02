@@ -1,0 +1,67 @@
+# Family Budget Tracker — Telegram Bot Integration
+## 1. High-Level Management Project Plan
+
+### 1.1 Executive Summary
+This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the existing **Family Budget Tracker** platform (Streamlit web application + FastAPI backend + Neon PostgreSQL database). Users link their Telegram account once from the web app and can then log daily expenses conversationally from mobile or desktop (e.g., `"878 for eb bill"`), with AI-assisted extraction and guided button prompts ensuring 100% column-level data completeness.
+
+---
+
+### 1.2 Business Objectives
+- **Frictionless Expense Capture:** Reduce expense entry time from ~45 seconds (open browser → login → navigate → fill form) to ~10 seconds via Telegram chat.
+- **Data Completeness & Accuracy:** Enforce all required budget columns (`amount`, `category` from the current month's allocations, `subcategory` with custom entry support, `payment_mode`, `payment_details`, `date`, `comment`) through interactive Telegram inline keyboards and web dropdowns.
+- **Zero Additional Infrastructure Cost:** Run within existing Render free-tier services (`family-budget-api-seyi`, `family-budget-tracker`), Neon PostgreSQL, and Gemini 2.5 Flash free tier.
+- **Multi-User Isolation:** Maintain strict per-user data isolation and household budget allocation synchronization.
+
+---
+
+### 1.3 Scope
+#### In Scope
+- One-click account linking/unlinking from the Streamlit web app (`Connect Telegram` / `Unlink Telegram`), plus manual `/start <token>` fallback for networks blocking `t.me`.
+- Secure Telegram webhook ingestion with secret-token verification and retry deduplication.
+- Natural-language expense parsing using Google Gemini (`gemini-2.5-flash`) with regex fallback.
+- Interactive slot-filling workflow for missing fields (`amount`, `category`, `subcategory`, `payment_mode`, `payment_details`, `date`, `comment`).
+- Automatic budget allocation recalculation upon expense creation.
+- Keep-alive health endpoint (`GET /health`) for Render free-tier uptime monitoring.
+
+#### Out of Scope (Future Phases)
+- Receipt OCR / image-based expense extraction.
+- Editing or deleting previously saved expenses directly from Telegram.
+- Income or budget allocation management via Telegram.
+
+---
+
+### 1.4 High-Level Architecture
+```
+[User in Telegram] <---> [Telegram Bot API] <---> [FastAPI Backend (Render)]
+                                                        |       |
+                                         [Gemini 2.5 Flash]   [Neon PostgreSQL]
+                                                                |
+[User in Browser]  <---> [Streamlit Web App (Render)] ----------+
+```
+
+---
+
+### 1.5 Delivery Phases & Milestones
+| Phase | Deliverable | Status |
+|---|---|---|
+| **Phase 1: Database Foundation** | Schema updates (`users.telegram_chat_id`, `telegram_link_tokens`, `pending_expenses`) + idempotent auto-migration | Completed |
+| **Phase 2: Backend API & Bot Engine** | `/health`, `/api/telegram/*` endpoints, webhook security, Gemini parser, full-column slot-filling engine | Completed |
+| **Phase 3: Web Frontend Integration** | Streamlit `🤖 Telegram Bot` panel with JWT auth, deep-link generation, `/start` fallback, status & unlink | Completed |
+| **Phase 4: Deployment & Verification** | Dependency resolution, Render auto-deploy, Telegram `setWebhook`, end-to-end live testing | Completed |
+
+---
+
+### 1.6 Key Risks & Mitigations
+| Risk | Impact | Mitigation |
+|---|---|---|
+| **Render Free-Tier Cold Starts** | Webhook retries or login timeouts (~30–50s wake-up) | `update_id` deduplication prevents duplicate expenses; `25s` API timeouts in Streamlit; `GET /health` supports external keep-alive pings |
+| **ISP Blocking of `t.me` Links** | Users unable to open deep-link URL in browser | Web UI displays copyable `@bdgttrac_bot` + `/start <token>` manual command fallback |
+| **AI Parsing Failures / Rate Limits** | Bot fails to parse free-text expense | Regex fallback extracts numeric amount & comment; missing fields are collected via buttons |
+| **Unauthorized Webhook Calls** | Spoofed expense insertions | `X-Telegram-Bot-Api-Secret-Token` verified with `hmac.compare_digest` (`403` on mismatch) |
+
+---
+
+### 1.7 Success Criteria
+- Users can link and unlink Telegram from `https://family-budget-tracker.onrender.com` without manual DB edits.
+- Expenses logged in Telegram appear immediately in the web app with all 7 user-facing columns populated and allocations updated.
+- Duplicate Telegram webhook retries never create duplicate database rows.
