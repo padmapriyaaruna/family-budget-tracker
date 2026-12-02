@@ -171,16 +171,47 @@ def _prompt_payment_step(
         )
         return
 
-    # All fields collected -> save equal-split expense
+    # Ask Equal Split vs Custom Split
+    sdb.upsert_telegram_state(
+        chat_id=chat_id,
+        active_mode="splitex",
+        group_id=group_id,
+        awaiting_field="split_type",
+        draft_date=state["draft_date"],
+        draft_reason=state["draft_reason"],
+        draft_amount=state["draft_amount"],
+        draft_paid_by_member_id=state["draft_paid_by_member_id"],
+    )
+    send_fn(
+        chat_id,
+        "⚖️ How should this expense be split?",
+        reply_markup=_kbd(
+            [("⚖️ Equal Split", "splitex_split:equal"), ("👥 Custom Split", "splitex_split:custom")],
+            columns=2,
+            back_cb="splitex_nav:back_paid",
+        ),
+    )
+
+
+def _save_splitex_telegram_expense(
+    sdb: SplitExDB,
+    chat_id: int,
+    group_id: int,
+    state: Dict[str, Any],
+    members: List[Dict[str, Any]],
+    split_member_ids: List[int],
+    split_type: str,
+    send_fn: Callable[..., None],
+) -> None:
     amount_val = float(state["draft_amount"])
-    shares = split_equally(amount_val, [m["id"] for m in members])
+    shares = split_equally(amount_val, split_member_ids)
     ok, msg = sdb.add_expense(
         group_id=group_id,
         expense_date=state["draft_date"],
         reason=state["draft_reason"],
         amount=amount_val,
         paid_by_member_id=int(state["draft_paid_by_member_id"]),
-        split_type="equal",
+        split_type=split_type,
         splits=shares,
     )
     sdb.upsert_telegram_state(chat_id=chat_id, active_mode="splitex", group_id=group_id)
@@ -189,6 +220,7 @@ def _prompt_payment_step(
         return
 
     payer_name = next((m["name"] for m in members if m["id"] == int(state["draft_paid_by_member_id"])), "Member")
+    split_names = ", ".join(m["name"] for m in members if m["id"] in split_member_ids)
     send_fn(
         chat_id,
         "✅ <b>SplitEx Expense Saved!</b>\n\n"
@@ -196,7 +228,7 @@ def _prompt_payment_step(
         f"• <b>Reason:</b> {html.escape(state['draft_reason'])}\n"
         f"• <b>Amount:</b> ₹{amount_val:,.2f}\n"
         f"• <b>Paid By:</b> {html.escape(payer_name)}\n"
-        f"• <b>Split:</b> Equally among {len(members)} people",
+        f"• <b>Split ({split_type}):</b> {html.escape(split_names)}",
         reply_markup=_kbd(
             [
                 ("💸 Add Another", "splitex_act:pay"),
@@ -207,6 +239,24 @@ def _prompt_payment_step(
             columns=2,
             include_cancel=False,
         ),
+    )
+
+
+def _send_custom_split_selector(
+    chat_id: int,
+    members: List[Dict[str, Any]],
+    selected_ids: List[int],
+    send_fn: Callable[..., None],
+) -> None:
+    buttons = [
+        (f"{'✅' if m['id'] in selected_ids else '⬜'} {m['name']}", f"splitex_toggle:{m['id']}")
+        for m in members
+    ]
+    buttons.append((f"➕ Add Expense ({len(selected_ids)} selected)", "splitex_split:confirm"))
+    send_fn(
+        chat_id,
+        "👥 <b>Custom Split</b> — Tap people to select/deselect, then tap <b>Add Expense</b>:",
+        reply_markup=_kbd(buttons, columns=2, back_cb="splitex_nav:back_split"),
     )
 
 
@@ -324,6 +374,20 @@ def handle_splitex_callback(
             sdb, chat_id, {"group_id": gid, "draft_date": state.get("draft_date"), "draft_reason": state.get("draft_reason")}, send_fn
         )
         return
+    if data in ("splitex_nav:back_paid", "splitex_nav:back_split"):
+        _prompt_payment_step(
+            sdb,
+            chat_id,
+            {
+                "group_id": gid,
+                "draft_date": state.get("draft_date"),
+                "draft_reason": state.get("draft_reason"),
+                "draft_amount": state.get("draft_amount"),
+                "draft_paid_by_member_id": state.get("draft_paid_by_member_id") if data == "splitex_nav:back_split" else None,
+            },
+            send_fn,
+        )
+        return
 
     if data == "splitex_date:today":
         state["draft_date"] = datetime.now().strftime("%Y-%m-%d")
@@ -336,6 +400,57 @@ def handle_splitex_callback(
     if data.startswith("splitex_paid:"):
         state["draft_paid_by_member_id"] = int(data.split(":", 1)[1])
         _prompt_payment_step(sdb, chat_id, state, send_fn)
+        return
+
+    if data == "splitex_split:equal":
+        members = sdb.get_members(gid)
+        _save_splitex_telegram_expense(sdb, chat_id, gid, state, members, [m["id"] for m in members], "equal", send_fn)
+        return
+    if data == "splitex_split:custom":
+        members = sdb.get_members(gid)
+        sdb.upsert_telegram_state(
+            chat_id=chat_id,
+            active_mode="splitex",
+            group_id=gid,
+            awaiting_field="split_members",
+            draft_date=state.get("draft_date"),
+            draft_reason=state.get("draft_reason"),
+            draft_amount=state.get("draft_amount"),
+            draft_paid_by_member_id=state.get("draft_paid_by_member_id"),
+            draft_split_member_ids="",
+        )
+        _send_custom_split_selector(chat_id, members, [], send_fn)
+        return
+    if data.startswith("splitex_toggle:"):
+        mid = int(data.split(":", 1)[1])
+        raw_ids = (state.get("draft_split_member_ids") or "").strip()
+        sel = [int(x) for x in raw_ids.split(",") if x.strip()]
+        if mid in sel:
+            sel.remove(mid)
+        else:
+            sel.append(mid)
+        sdb.upsert_telegram_state(
+            chat_id=chat_id,
+            active_mode="splitex",
+            group_id=gid,
+            awaiting_field="split_members",
+            draft_date=state.get("draft_date"),
+            draft_reason=state.get("draft_reason"),
+            draft_amount=state.get("draft_amount"),
+            draft_paid_by_member_id=state.get("draft_paid_by_member_id"),
+            draft_split_member_ids=",".join(str(x) for x in sel),
+        )
+        members = sdb.get_members(gid)
+        _send_custom_split_selector(chat_id, members, sel, send_fn)
+        return
+    if data == "splitex_split:confirm":
+        raw_ids = (state.get("draft_split_member_ids") or "").strip()
+        sel = [int(x) for x in raw_ids.split(",") if x.strip()]
+        if not sel:
+            send_fn(chat_id, "⚠️ Please select at least 1 person first.")
+            return
+        members = sdb.get_members(gid)
+        _save_splitex_telegram_expense(sdb, chat_id, gid, state, members, sel, "custom", send_fn)
         return
 
 

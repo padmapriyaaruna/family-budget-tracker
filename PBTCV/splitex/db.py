@@ -105,10 +105,12 @@ class SplitExDB:
                         draft_reason TEXT,
                         draft_amount NUMERIC,
                         draft_paid_by_member_id INTEGER,
+                        draft_split_member_ids TEXT,
                         last_update_id BIGINT,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                     """,
+                    "ALTER TABLE public.splitex_telegram_states ADD COLUMN IF NOT EXISTS draft_split_member_ids TEXT",
                 ]
             else:
                 stmts = [
@@ -168,6 +170,7 @@ class SplitExDB:
                         draft_reason TEXT,
                         draft_amount REAL,
                         draft_paid_by_member_id INTEGER,
+                        draft_split_member_ids TEXT,
                         last_update_id INTEGER,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
@@ -175,6 +178,11 @@ class SplitExDB:
                 ]
             for stmt in stmts:
                 self.base_db._execute(cursor, stmt)
+            if not self.use_postgres:
+                cursor.execute("PRAGMA table_info(splitex_telegram_states)")
+                cols = [c[1] for c in cursor.fetchall()]
+                if "draft_split_member_ids" not in cols:
+                    cursor.execute("ALTER TABLE splitex_telegram_states ADD COLUMN draft_split_member_ids TEXT")
             self.base_db.conn.commit()
         except Exception as e:
             print(f"⚠️ SplitEx table migration error: {e}")
@@ -563,7 +571,7 @@ class SplitExDB:
             self.base_db._execute(
                 cursor,
                 """SELECT chat_id, active_mode, group_id, awaiting_field, draft_date, draft_reason,
-                          draft_amount, draft_paid_by_member_id, last_update_id
+                          draft_amount, draft_paid_by_member_id, draft_split_member_ids, last_update_id
                    FROM splitex_telegram_states WHERE chat_id = ?""",
                 (chat_id,),
             )
@@ -571,7 +579,7 @@ class SplitExDB:
             return (
                 self._row_to_dict(
                     row,
-                    ["chat_id", "active_mode", "group_id", "awaiting_field", "draft_date", "draft_reason", "draft_amount", "draft_paid_by_member_id", "last_update_id"],
+                    ["chat_id", "active_mode", "group_id", "awaiting_field", "draft_date", "draft_reason", "draft_amount", "draft_paid_by_member_id", "draft_split_member_ids", "last_update_id"],
                 )
                 if row
                 else None
@@ -589,6 +597,7 @@ class SplitExDB:
         draft_reason: Optional[str] = None,
         draft_amount: Optional[float] = None,
         draft_paid_by_member_id: Optional[int] = None,
+        draft_split_member_ids: Optional[str] = None,
         last_update_id: Optional[int] = None,
     ) -> bool:
         try:
@@ -597,8 +606,8 @@ class SplitExDB:
             sql = (
                 """
                 INSERT INTO public.splitex_telegram_states
-                    (chat_id, active_mode, group_id, awaiting_field, draft_date, draft_reason, draft_amount, draft_paid_by_member_id, last_update_id, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                    (chat_id, active_mode, group_id, awaiting_field, draft_date, draft_reason, draft_amount, draft_paid_by_member_id, draft_split_member_ids, last_update_id, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
                 ON CONFLICT (chat_id) DO UPDATE SET
                     active_mode = EXCLUDED.active_mode,
                     group_id = EXCLUDED.group_id,
@@ -607,14 +616,15 @@ class SplitExDB:
                     draft_reason = EXCLUDED.draft_reason,
                     draft_amount = EXCLUDED.draft_amount,
                     draft_paid_by_member_id = EXCLUDED.draft_paid_by_member_id,
+                    draft_split_member_ids = EXCLUDED.draft_split_member_ids,
                     last_update_id = EXCLUDED.last_update_id,
                     updated_at = CURRENT_TIMESTAMP
                 """
                 if self.use_postgres
                 else """
                 INSERT INTO splitex_telegram_states
-                    (chat_id, active_mode, group_id, awaiting_field, draft_date, draft_reason, draft_amount, draft_paid_by_member_id, last_update_id, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    (chat_id, active_mode, group_id, awaiting_field, draft_date, draft_reason, draft_amount, draft_paid_by_member_id, draft_split_member_ids, last_update_id, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(chat_id) DO UPDATE SET
                     active_mode = excluded.active_mode,
                     group_id = excluded.group_id,
@@ -623,6 +633,7 @@ class SplitExDB:
                     draft_reason = excluded.draft_reason,
                     draft_amount = excluded.draft_amount,
                     draft_paid_by_member_id = excluded.draft_paid_by_member_id,
+                    draft_split_member_ids = excluded.draft_split_member_ids,
                     last_update_id = excluded.last_update_id,
                     updated_at = CURRENT_TIMESTAMP
                 """
@@ -630,7 +641,7 @@ class SplitExDB:
             self.base_db._execute(
                 cursor,
                 sql,
-                (chat_id, active_mode, group_id, awaiting_field, draft_date, draft_reason, draft_amount, draft_paid_by_member_id, last_update_id),
+                (chat_id, active_mode, group_id, awaiting_field, draft_date, draft_reason, draft_amount, draft_paid_by_member_id, draft_split_member_ids, last_update_id),
             )
             self.base_db.conn.commit()
             return True

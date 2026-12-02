@@ -223,83 +223,95 @@ def _render_add_expense(sdb: SplitExDB, group_id: int, members: List[Dict[str, A
     member_map = {m["name"]: m["id"] for m in members}
     member_names = list(member_map.keys())
 
-    split_mode = st.radio(
-        "Split Type",
-        options=["Equal Split (Default)", "Exact / Custom Split"],
-        horizontal=True,
-        key=f"splitex_split_mode_{group_id}",
-    )
+    pending = st.session_state.get("splitex_pending_expense")
+    if pending and pending.get("group_id") != group_id:
+        pending = None
+        st.session_state.splitex_pending_expense = None
 
-    with st.form(f"splitex_add_exp_form_{group_id}", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            exp_date = st.date_input("Date", value=date.today(), key=f"splitex_exp_date_{group_id}")
-        with c2:
-            reason = st.text_input("Reason / Description", placeholder="e.g., Hotel booking, Fuel, Dinner", key=f"splitex_exp_reason_{group_id}")
-        with c3:
-            amount = st.number_input("Amount (₹)", min_value=0.0, step=10.0, format="%.2f", key=f"splitex_exp_amt_{group_id}")
+    if not pending:
+        with st.form(f"splitex_add_exp_form_{group_id}", clear_on_submit=True):
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                exp_date = st.date_input("Date", value=date.today(), key=f"splitex_exp_date_{group_id}")
+            with c2:
+                reason = st.text_input("Reason / Description", placeholder="e.g., Hotel booking, Fuel, Dinner", key=f"splitex_exp_reason_{group_id}")
+            with c3:
+                amount = st.number_input("Amount (₹)", min_value=0.0, step=10.0, format="%.2f", key=f"splitex_exp_amt_{group_id}")
 
-        paid_by_name = st.selectbox("Paid By ('By Whom')", options=member_names, key=f"splitex_paid_by_{group_id}")
+            paid_by_name = st.selectbox("Paid By ('By Whom')", options=member_names, key=f"splitex_paid_by_{group_id}")
 
-        selected_ids: List[int] = []
-        custom_shares: Dict[int, float] = {}
+            submitted = st.form_submit_button("➕ Add Expense", use_container_width=True, type="primary")
+            if submitted:
+                if not reason.strip():
+                    st.error("Please enter a Reason / Description.")
+                elif amount <= 0:
+                    st.error("Amount must be greater than 0.")
+                else:
+                    st.session_state.splitex_pending_expense = {
+                        "group_id": group_id,
+                        "date": exp_date.strftime("%Y-%m-%d"),
+                        "reason": reason.strip(),
+                        "amount": float(amount),
+                        "paid_by_id": member_map[paid_by_name],
+                        "paid_by_name": paid_by_name,
+                        "split_choice": None,
+                    }
+                    st.rerun()
+        return
 
-        if split_mode == "Equal Split (Default)":
-            st.markdown("**Split Between (Equal):**")
+    with st.container(border=True):
+        st.info(
+            f"**Pending Expense:** `{pending['reason']}` — `₹{pending['amount']:,.2f}` | "
+            f"📅 {pending['date']} | 💳 Paid by **{pending['paid_by_name']}**"
+        )
+        st.markdown("**How would you like to split this expense?**")
+        b1, b2, b3 = st.columns([2, 2, 1])
+        with b1:
+            if st.button("⚖️ Equal Split", key=f"splitex_btn_eq_{group_id}", use_container_width=True, type="primary"):
+                shares = split_equally(pending["amount"], [m["id"] for m in members])
+                ok, msg = sdb.add_expense(
+                    group_id, pending["date"], pending["reason"], pending["amount"], pending["paid_by_id"], "equal", shares
+                )
+                if ok:
+                    st.session_state.splitex_pending_expense = None
+                    st.success("Expense added and split equally among all members!")
+                    st.rerun()
+                else:
+                    st.error(msg)
+        with b2:
+            if st.button("👥 Custom Split", key=f"splitex_btn_cust_{group_id}", use_container_width=True):
+                pending["split_choice"] = "custom"
+                st.session_state.splitex_pending_expense = pending
+                st.rerun()
+        with b3:
+            if st.button("❌ Cancel", key=f"splitex_btn_cancel_{group_id}", use_container_width=True):
+                st.session_state.splitex_pending_expense = None
+                st.rerun()
+
+        if pending.get("split_choice") == "custom":
+            st.markdown("---")
+            st.markdown("**Select the people sharing this expense:**")
+            selected_ids: List[int] = []
             chk_cols = st.columns(min(4, len(members)))
             for idx, m in enumerate(members):
                 with chk_cols[idx % len(chk_cols)]:
-                    if st.checkbox(m["name"], value=True, key=f"splitex_eq_chk_{group_id}_{m['id']}"):
+                    if st.checkbox(m["name"], value=False, key=f"splitex_cust_chk_{group_id}_{m['id']}"):
                         selected_ids.append(m["id"])
-        else:
-            st.markdown("**Enter Exact Share Per Person (must sum to total Amount):**")
-            ex_cols = st.columns(min(3, len(members)))
-            for idx, m in enumerate(members):
-                with ex_cols[idx % len(ex_cols)]:
-                    val = st.number_input(
-                        f"{m['name']} (₹)",
-                        min_value=0.0,
-                        step=10.0,
-                        format="%.2f",
-                        key=f"splitex_exact_{group_id}_{m['id']}",
-                    )
-                    if val > 0:
-                        custom_shares[m["id"]] = round(float(val), 2)
 
-        submitted = st.form_submit_button("➕ Add Expense", use_container_width=True, type="primary")
-        if submitted:
-            if not reason.strip():
-                st.error("Please enter a Reason / Description.")
-            elif amount <= 0:
-                st.error("Amount must be greater than 0.")
-            else:
-                paid_by_id = member_map[paid_by_name]
-                if split_mode == "Equal Split (Default)":
-                    if not selected_ids:
-                        st.error("Select at least one person to split between.")
-                    else:
-                        shares = split_equally(amount, selected_ids)
-                        ok, msg = sdb.add_expense(
-                            group_id, exp_date.strftime("%Y-%m-%d"), reason, amount, paid_by_id, "equal", shares
-                        )
-                        if ok:
-                            st.success("Expense added!")
-                            st.rerun()
-                        else:
-                            st.error(msg)
+            if st.button("✅ Add Expense", key=f"splitex_confirm_cust_{group_id}", use_container_width=True, type="primary"):
+                if not selected_ids:
+                    st.error("Please select at least 1 person to split this expense.")
                 else:
-                    total_custom = round(sum(custom_shares.values()), 2)
-                    if abs(total_custom - round(amount, 2)) > 0.01:
-                        st.error(f"Custom shares sum to ₹{total_custom:,.2f}, which must equal ₹{amount:,.2f}.")
+                    shares = split_equally(pending["amount"], selected_ids)
+                    ok, msg = sdb.add_expense(
+                        group_id, pending["date"], pending["reason"], pending["amount"], pending["paid_by_id"], "custom", shares
+                    )
+                    if ok:
+                        st.session_state.splitex_pending_expense = None
+                        st.success(f"Expense split equally among {len(selected_ids)} selected people!")
+                        st.rerun()
                     else:
-                        ok, msg = sdb.add_expense(
-                            group_id, exp_date.strftime("%Y-%m-%d"), reason, amount, paid_by_id, "exact", custom_shares
-                        )
-                        if ok:
-                            st.success("Expense added!")
-                            st.rerun()
-                        else:
-                            st.error(msg)
+                        st.error(msg)
 
 
 def _render_dashboard(sdb: SplitExDB, group_id: int, members: List[Dict[str, Any]]) -> None:
