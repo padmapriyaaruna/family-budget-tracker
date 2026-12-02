@@ -20,6 +20,7 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
 - Secure Telegram webhook ingestion with secret-token verification and retry deduplication.
 - Natural-language expense parsing using Google Gemini (`gemini-2.5-flash`) with regex fallback.
 - Interactive slot-filling workflow for missing fields (`amount`, `category`, `subcategory`, `payment_mode`, `payment_details`, `date`, `comment`).
+- Conversational budget insights in Telegram via `/ask <question>` or natural-language questions (powered by `ChatbotEngine`).
 - Automatic budget allocation recalculation upon expense creation.
 - Keep-alive health endpoint (`GET /health`) for Render free-tier uptime monitoring.
 

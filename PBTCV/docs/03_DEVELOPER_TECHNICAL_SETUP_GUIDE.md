@@ -105,7 +105,7 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 | `GET /api/telegram/status` | Bearer JWT | Returns `{"connected": bool, "telegram_chat_id": int \| null}` |
 | `POST /api/telegram/link-token` | Bearer JWT | Generates 10-min token and returns `{"deep_link": "https://t.me/<bot>?start=<token>"}` |
 | `POST /api/telegram/unlink` | Bearer JWT | Clears `users.telegram_chat_id` and `pending_expenses` for current user |
-| `POST /api/telegram-webhook` | `X-Telegram-Bot-Api-Secret-Token` | Processes `/start`, `/whoami`, `/cancel`, text expenses, and `callback_query` |
+| `POST /api/telegram-webhook` | `X-Telegram-Bot-Api-Secret-Token` | Processes `/start`, `/whoami`, `/cancel`, `/reset`, `/ask`, insight queries, text expenses, and `callback_query` |
 
 ---
 

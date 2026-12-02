@@ -9,7 +9,7 @@
 2. **Bot & AI Service (`telegram_service.py`)**
    - Stateless webhook processor backed by `pending_expenses` state in PostgreSQL.
    - Integrates with Telegram Bot API (`getMe`, `sendMessage`, `answerCallbackQuery`) via `httpx`.
-   - Integrates with Google Gemini (`gemini-2.5-flash`) using structured JSON schema (`ParsedExpense`).
+   - Integrates with Google Gemini (`gemini-2.5-flash`) using structured JSON schema (`ParsedExpense`) for expense entry, and routes `/ask` or question-like prompts (`_is_insight_query`) to `ChatbotEngine` (`chatbot_engine.py`) for read-only SQL data insights scoped by `user_id`, `household_id`, and `role`.
 3. **API Layer (`api.py` — FastAPI)**
    - Exposes JWT-protected endpoints for Streamlit (`/api/telegram/status`, `/api/telegram/link-token`, `/api/telegram/unlink`).
    - Exposes secret-token-protected webhook endpoint (`POST /api/telegram-webhook`).

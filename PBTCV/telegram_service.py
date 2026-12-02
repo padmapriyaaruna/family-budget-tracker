@@ -69,6 +69,79 @@ WEB_APP_URL = "https://family-budget-tracker.onrender.com"
 
 _cached_bot_username: Optional[str] = None
 _recent_update_ids: deque = deque(maxlen=1000)
+_chatbot_engine: Any = None
+
+
+def _get_chatbot_engine() -> Any:
+    """Lazily initialize ChatbotEngine so startup stays fast."""
+    global _chatbot_engine
+    if _chatbot_engine is None:
+        from chatbot_engine import ChatbotEngine
+        _chatbot_engine = ChatbotEngine(docs_directory=os.path.dirname(os.path.abspath(__file__)))
+    return _chatbot_engine
+
+
+def _is_insight_query(text: str) -> bool:
+    """Return True when a message is clearly a data/insight question rather than an expense entry."""
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    lower = cleaned.lower()
+
+    # Messages starting with an amount/currency (e.g. "878 for eb bill", "₹500 lunch") are expense entries
+    if re.match(r"^(?:₹|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?\b", lower):
+        return False
+
+    if lower.endswith("?"):
+        return True
+
+    insight_prefixes = (
+        "how ",
+        "what ",
+        "which ",
+        "who ",
+        "when ",
+        "where ",
+        "why ",
+        "show ",
+        "list ",
+        "tell ",
+        "give ",
+        "summarize ",
+        "summary",
+        "compare ",
+        "total ",
+        "check ",
+        "remaining ",
+        "balance",
+        "top ",
+        "highest ",
+        "lowest ",
+        "average ",
+        "insights",
+    )
+    return lower.startswith(insight_prefixes)
+
+
+def _answer_insight_query(db: Any, chat_id: int, user: Dict[str, Any], question: str) -> None:
+    """Query ChatbotEngine scoped to the linked user and reply in Telegram."""
+    try:
+        engine = _get_chatbot_engine()
+        answer = engine.process_query(
+            query=question,
+            user_id=user["id"],
+            family_id=user.get("household_id") or 0,
+            role=user.get("role") or "member",
+            full_name=user.get("full_name") or user.get("email") or "User",
+            db_connection=db,
+        )
+        safe_answer = html.escape(str(answer or "No data found."))
+        if len(safe_answer) > 3900:
+            safe_answer = safe_answer[:3900] + "\n..."
+        send_message(chat_id, f"📊 <b>Budget Insights</b>\n\n{safe_answer}")
+    except Exception as e:
+        print(f"⚠️ Telegram insight query error: {e}")
+        send_message(chat_id, "⚠️ Unable to fetch insights right now. Please try again shortly.")
 
 
 class ParsedExpense(BaseModel):
@@ -526,6 +599,28 @@ def process_telegram_update(
         send_message(chat_id, "🗑️ Cancelled. Send a new expense anytime (e.g., <code>878 for eb bill</code>).")
         return
 
+    if text.startswith("/ask"):
+        user = db.get_user_by_telegram_chat_id(chat_id)
+        if not user:
+            send_message(
+                chat_id,
+                f"🔒 Your Telegram account is not linked.\n"
+                f"Please log into {WEB_APP_URL} and click <b>Connect Telegram</b>.",
+            )
+            return
+        parts = text.split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            send_message(
+                chat_id,
+                "💡 Ask any question about your budget! Examples:\n"
+                "• <code>/ask how much did I spend this month?</code>\n"
+                "• <code>/ask total food expenses</code>\n"
+                "• <code>/ask remaining budget</code>",
+            )
+            return
+        _answer_insight_query(db, chat_id, user, parts[1].strip())
+        return
+
     # Authorization check for all other messages
     user = db.get_user_by_telegram_chat_id(chat_id)
     if not user:
@@ -588,6 +683,11 @@ def process_telegram_update(
             draft["comment"] = text
 
         _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)
+        return
+
+    # Route natural-language questions to Budget Insights without touching expense entry
+    if _is_insight_query(text):
+        _answer_insight_query(db, chat_id, user, text)
         return
 
     # New expense text -> parse with Gemini
