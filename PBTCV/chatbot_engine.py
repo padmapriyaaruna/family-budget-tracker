@@ -7,6 +7,10 @@ import re
 import json
 from typing import Dict, List, Optional, Tuple
 from pathlib import Path
+try:
+    from google import genai as google_genai_sdk
+except ImportError:
+    google_genai_sdk = None
 import google.generativeai as genai
 
 
@@ -15,7 +19,8 @@ class LLMClient:
     
     def __init__(self, api_key: Optional[str] = None):
         """Initialize Gemini client with API key from environment or parameter"""
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        raw_key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+        self.api_key = raw_key.strip().strip('"').strip("'")
         
         if not self.api_key:
             raise ValueError(
@@ -23,9 +28,8 @@ class LLMClient:
                 "environment variable. Get your key from: https://makersuite.google.com/app/apikey"
             )
         
-        # Initialize with old but working API
+        self._genai_client = google_genai_sdk.Client(api_key=self.api_key) if google_genai_sdk is not None else None
         genai.configure(api_key=self.api_key)
-        # Use current 2026 model
         self.model = genai.GenerativeModel('gemini-2.5-flash')
         self.chat_session = None
     
@@ -33,6 +37,12 @@ class LLMClient:
         """Generate a response from Gemini with optional system instruction"""
         try:
             full_prompt = f"{system_instruction}\n\n{prompt}" if system_instruction else prompt
+            if self._genai_client is not None:
+                response = self._genai_client.models.generate_content(
+                    model='gemini-2.5-flash',
+                    contents=full_prompt,
+                )
+                return response.text
             response = self.model.generate_content(full_prompt)
             return response.text
         except Exception as e:
