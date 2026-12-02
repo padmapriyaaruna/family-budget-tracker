@@ -46,8 +46,29 @@ def get_database_url():
 if get_database_url():
     os.environ['DATABASE_URL'] = get_database_url()
 
-# Initialize Database
-db = MultiUserDB()
+# Initialize Database lazily so uvicorn binds $PORT immediately on Render
+class _LazyDB:
+    def __init__(self):
+        self._instance = None
+        self._lock = threading.Lock()
+
+    def _get(self):
+        if self._instance is None:
+            with self._lock:
+                if self._instance is None:
+                    self._instance = MultiUserDB()
+        return self._instance
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
+db = _LazyDB()
+
+
+@app.on_event("startup")
+def _warm_db_background():
+    threading.Thread(target=db._get, daemon=True).start()
 
 # JWT Configuration
 JWT_SECRET = os.getenv("JWT_SECRET_KEY", "your-secret-key-change-in-production")

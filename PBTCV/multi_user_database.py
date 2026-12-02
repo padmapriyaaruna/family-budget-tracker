@@ -47,7 +47,7 @@ class MultiUserDB:
         
         if USE_POSTGRES:
             # psycopg2 for regular queries
-            self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor)
+            self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor, connect_timeout=10)
             self.conn.autocommit = False
             print("✅ Connected to PostgreSQL")
             
@@ -81,7 +81,7 @@ class MultiUserDB:
                 print("Connection lost, reconnecting...")
                 import psycopg2
                 from psycopg2.extras import RealDictCursor
-                self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor)
+                self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor, connect_timeout=10)
                 self.conn.autocommit = False
                 print("✅ Reconnected to PostgreSQL")
     
@@ -108,7 +108,7 @@ class MultiUserDB:
                     if self.use_postgres:
                         import psycopg2
                         from psycopg2.extras import RealDictCursor
-                        self.conn = psycopg2.connect(self.db_path if self.db_path else PG_CONN_URL, cursor_factory=RealDictCursor)
+                        self.conn = psycopg2.connect(self.db_path if self.db_path else PG_CONN_URL, cursor_factory=RealDictCursor, connect_timeout=10)
                         self.conn.autocommit = False
                         print("✅ Reconnected to PostgreSQL")
                     else:

@@ -11,6 +11,7 @@
    - Integrates with Telegram Bot API (`getMe`, `sendMessage`, `answerCallbackQuery`) via `httpx`.
    - Integrates with Google Gemini (`gemini-2.5-flash`) using structured JSON schema (`ParsedExpense`) for expense entry, and routes `/ask` or question-like prompts (`_is_insight_query`) to `ChatbotEngine` (`chatbot_engine.py`) for read-only SQL data insights scoped by `user_id`, `household_id`, and `role`.
 3. **API Layer (`api.py` — FastAPI)**
+   - Uses a thread-safe lazy DB wrapper (`_LazyDB`) warmed in a background thread on startup so Uvicorn binds `$PORT` immediately on Render without waiting for Neon cold starts.
    - Exposes JWT-protected endpoints for Streamlit (`/api/telegram/status`, `/api/telegram/link-token`, `/api/telegram/unlink`).
    - Exposes secret-token-protected webhook endpoint (`POST /api/telegram-webhook`).
    - Exposes DB-free keep-alive endpoint (`GET /health`).
