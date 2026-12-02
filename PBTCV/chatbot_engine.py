@@ -199,6 +199,8 @@ Table: expenses
   * 'Gadgets' (electronics, tech purchases)
   * 'Others' (miscellaneous)
 - amount (NUMERIC) - Expense amount
+- payment_mode (TEXT) - e.g., 'UPI', 'Credit Card', 'Debit Card', 'Netbanking', 'Cash'
+- payment_details (TEXT) - Bank, card, or UPI ID details
 - comment (TEXT) - Optional notes
 - created_at (TIMESTAMP)
 
@@ -238,11 +240,22 @@ IMPORTANT NOTES:
 - Join users table using user_id to get household_id for family filtering
 """
     
-    def generate_sql(self, query: str, user_id: int, family_id: int, role: str) -> Tuple[str, str]:
+    def generate_sql(
+        self,
+        query: str,
+        user_id: int,
+        family_id: int,
+        role: str,
+        categories: Optional[List[str]] = None,
+        subcategories: Optional[List[str]] = None,
+    ) -> Tuple[str, str]:
         """
         Generate SQL query from natural language
         Returns: (sql_query, explanation)
         """
+        cats_str = ", ".join(categories) if categories else "None"
+        subs_str = ", ".join(subcategories) if subcategories else "None"
+
         # Build context-aware prompt
         prompt = f"""
 You are a SQL query generator for a Family Budget Tracker database.
@@ -253,6 +266,12 @@ USER CONTEXT:
 - User ID: {user_id}
 - Family ID: {family_id}
 - Role: {role}
+- ACTUAL USER CATEGORIES (from allocations/expenses): [{cats_str}]
+- ACTUAL USER SUBCATEGORIES (from expenses): [{subs_str}]
+
+CATEGORY & SUBCATEGORY MATCHING RULES:
+- If the user's question mentions a word/phrase that matches any value in ACTUAL USER CATEGORIES (case-insensitive, e.g., "personal" -> "Personal", "utilities" -> "Utilities"), you MUST filter by that category using `LOWER(e.category) = LOWER('<matched_category>')`. Never ignore a matching category name like "Personal" as only meaning user_id.
+- Similarly, if the question matches a value in ACTUAL USER SUBCATEGORIES, filter by `LOWER(e.subcategory) = LOWER('<matched_subcategory>')`.
 
 SECURITY RULES (CRITICAL):
 1. ONLY generate SELECT queries (read-only)
@@ -456,8 +475,21 @@ If asked about non-budget topics, politely redirect:
     ) -> str:
         """Handle data analytics queries using text-to-SQL"""
         try:
+            # Fetch actual user categories & subcategories so Gemini filters exact names (e.g. 'Personal')
+            user_cats = []
+            user_subs = []
+            try:
+                alloc_cats = db_connection.get_categories(user_id) or []
+                exp_cats = db_connection.get_user_distinct_categories(user_id) or []
+                user_cats = list(dict.fromkeys(list(alloc_cats) + list(exp_cats)))
+                user_subs = db_connection.get_user_distinct_subcategories(user_id) or []
+            except Exception:
+                pass
+
             # Generate SQL
-            sql_query, explanation = self.sql_engine.generate_sql(query, user_id, family_id, role)
+            sql_query, explanation = self.sql_engine.generate_sql(
+                query, user_id, family_id, role, categories=user_cats, subcategories=user_subs
+            )
             
             # DEBUG: Print details
             print(f"🔍 DEBUG - Role: {role}, User ID: {user_id}, Family ID: {family_id}")
