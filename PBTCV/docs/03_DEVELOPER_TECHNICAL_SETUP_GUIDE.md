@@ -8,7 +8,8 @@
 | [multi_user_database.py](file:///c:/AntiGravity_Projects/PBTCV/multi_user_database.py) | `_normalize_pg_urls()`, `_migrate_telegram_tables()`, `get_user_distinct_subcategories()`, and Telegram CRUD methods |
 | [telegram_service.py](file:///c:/AntiGravity_Projects/PBTCV/telegram_service.py) | Telegram Bot API client, Gemini 2.5 Flash parser, allocation-scoped category prompts, and slot-filling state machine |
 | [api.py](file:///c:/AntiGravity_Projects/PBTCV/api.py) | `/health`, `/api/telegram/status`, `/api/telegram/link-token`, `/api/telegram/unlink`, `/api/telegram-webhook` |
-| [family_expense_tracker.py](file:///c:/AntiGravity_Projects/PBTCV/family_expense_tracker.py) | `_fetch_api_token()`, `_get_api_headers()`, `render_telegram_panel()`, and dynamic custom subcategory support (`_get_subcategory_options()`) |
+| [family_expense_tracker.py](file:///c:/AntiGravity_Projects/PBTCV/family_expense_tracker.py) | `_fetch_api_token()`, `_get_api_headers()`, `render_telegram_panel()`, dynamic custom subcategory support, and SplitEx landing-page entry |
+| [splitex/](file:///c:/AntiGravity_Projects/PBTCV/splitex/__init__.py) | Isolated SplitEx module: `db.py` (`splitex_*` tables), `engine.py` (balances & `simplify_debts`), `ui.py` (Streamlit UI), `telegram.py` (SplitEx Telegram flows) |
 | [requirements.txt](file:///c:/AntiGravity_Projects/PBTCV/requirements.txt) | Python dependencies (`pydantic>=2.0.0,<3.0.0`, `httpx>=0.27.0`, `google-genai>=1.0.0,<1.5.0`) |
 
 ---

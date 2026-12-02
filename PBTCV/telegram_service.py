@@ -558,14 +558,47 @@ def process_telegram_update(
         return
 
     # Commands
+    if text.startswith("/menu"):
+        user = db.get_user_by_telegram_chat_id(chat_id)
+        if not user:
+            send_message(
+                chat_id,
+                f"🔒 Your Telegram account is not linked.\n"
+                f"Please log into {WEB_APP_URL} and click <b>Connect Telegram</b>.",
+            )
+            return
+        send_message(
+            chat_id,
+            "📋 <b>Main Menu</b>\nChoose a mode:",
+            reply_markup=_build_inline_keyboard(
+                [("💰 Budget", "mode:budget"), ("🤝 SplitEx", "mode:splitex")],
+                columns=2,
+                include_nav=False,
+            ),
+        )
+        return
+
     if text.startswith("/start"):
         parts = text.split(maxsplit=1)
         if len(parts) < 2 or not parts[1].strip():
-            send_message(
-                chat_id,
-                f"👋 Welcome to <b>Family Budget Tracker</b>!\n"
-                f"Please log in at {WEB_APP_URL} and click <b>Connect Telegram</b> to link your account.",
-            )
+            user = db.get_user_by_telegram_chat_id(chat_id)
+            if user:
+                name = html.escape(str(user.get("full_name") or user.get("email") or "User"))
+                send_message(
+                    chat_id,
+                    f"👋 Welcome back, <b>{name}</b>!\nChoose a mode:",
+                    reply_markup=_build_inline_keyboard(
+                        [("💰 Budget", "mode:budget"), ("🤝 SplitEx", "mode:splitex")],
+                        columns=2,
+                        include_nav=False,
+                    ),
+                )
+            else:
+                send_message(
+                    chat_id,
+                    f"👋 Welcome to <b>Family Budget Tracker</b>!\n"
+                    f"Please log in at {WEB_APP_URL} and click <b>Connect Telegram</b> to link your account.",
+                )
             return
         token = parts[1].strip()
         ok, result = db.consume_telegram_link_token(token, chat_id)
@@ -573,8 +606,12 @@ def process_telegram_update(
             name = html.escape(str(result.get("full_name") or result.get("email") or "User"))
             send_message(
                 chat_id,
-                f"✅ Your Telegram account is now linked to <b>{name}</b>!\n"
-                "Send an expense anytime (e.g. <code>878 for eb bill</code>).",
+                f"✅ Your Telegram account is now linked to <b>{name}</b>!\nChoose a mode:",
+                reply_markup=_build_inline_keyboard(
+                    [("💰 Budget", "mode:budget"), ("🤝 SplitEx", "mode:splitex")],
+                    columns=2,
+                    include_nav=False,
+                ),
             )
         else:
             send_message(chat_id, f"❌ {html.escape(str(result))}")
@@ -629,6 +666,15 @@ def process_telegram_update(
             f"🔒 Your Telegram account is not linked.\n"
             f"Please log into {WEB_APP_URL} and click <b>Connect Telegram</b>.",
         )
+        return
+
+    # Route to SplitEx if user switched Telegram mode to SplitEx
+    from splitex.db import SplitExDB
+    from splitex.telegram import handle_splitex_text
+
+    sx_state = SplitExDB(db).get_telegram_state(chat_id)
+    if sx_state and sx_state.get("active_mode") == "splitex":
+        handle_splitex_text(db, chat_id, user, text, send_message)
         return
 
     user_id = user["id"]
@@ -729,6 +775,28 @@ def _handle_callback_query(
             f"🔒 Your Telegram account is not linked.\n"
             f"Please log into {WEB_APP_URL} and click <b>Connect Telegram</b>.",
         )
+        return
+
+    # Mode switcher & SplitEx callbacks
+    if data == "mode:budget":
+        from splitex.db import SplitExDB
+
+        SplitExDB(db).upsert_telegram_state(chat_id=chat_id, active_mode="budget")
+        send_message(
+            chat_id,
+            "💰 Switched to <b>Budget Tracker</b> mode!\n"
+            "Send an expense (e.g., <code>878 for eb bill</code>) or ask a question (e.g., <code>/ask total expenses this month</code>).",
+        )
+        return
+    if data == "mode:splitex":
+        from splitex.telegram import show_incomplete_trips
+
+        show_incomplete_trips(db, chat_id, user, send_message)
+        return
+    if data.startswith("splitex_"):
+        from splitex.telegram import handle_splitex_callback
+
+        handle_splitex_callback(db, chat_id, user, data, send_message)
         return
 
     user_id = user["id"]

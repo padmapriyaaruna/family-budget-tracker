@@ -21,6 +21,7 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
 - Natural-language expense parsing using Google Gemini (`gemini-2.5-flash`) with regex fallback.
 - Interactive slot-filling workflow for missing fields (`amount`, `category`, `subcategory`, `payment_mode`, `payment_details`, `date`, `comment`).
 - Conversational budget insights in Telegram via `/ask <question>` or natural-language questions (powered by `ChatbotEngine`).
+- **Isolated SplitEx Module (`splitex/`):** Splitwise-style group expense splitting accessible from the landing page (`SplitEx` button) and Telegram (`/start` / `/menu` mode switcher: **Budget** vs. **SplitEx**), supporting separate `splitex_users` auth, trip groups, participants, equal/custom splits, debt simplification, and one-click settlements.
 - Automatic budget allocation recalculation upon expense creation.
 - Keep-alive health endpoint (`GET /health`) for Render free-tier uptime monitoring.
 

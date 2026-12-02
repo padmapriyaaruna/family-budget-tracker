@@ -1,0 +1,377 @@
+"""
+Isolated Telegram Bot handler for SplitEx.
+Handles incomplete trips, Payment Entry (Date -> Reason -> Amount -> Paid By), and Settle Expenses.
+"""
+from datetime import datetime, timedelta
+import html
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from splitex.db import SplitExDB
+from splitex.engine import simplify_debts, split_equally
+
+
+def _kbd(items: List[Tuple[str, str]], columns: int = 2, back_cb: Optional[str] = None, include_cancel: bool = True) -> Dict[str, Any]:
+    rows: List[List[Dict[str, str]]] = []
+    cur: List[Dict[str, str]] = []
+    for label, cb in items:
+        cur.append({"text": label, "callback_data": cb})
+        if len(cur) >= columns:
+            rows.append(cur)
+            cur = []
+    if cur:
+        rows.append(cur)
+    nav: List[Dict[str, str]] = []
+    if back_cb:
+        nav.append({"text": "⬅️ Back", "callback_data": back_cb})
+    if include_cancel:
+        nav.append({"text": "❌ Cancel", "callback_data": "splitex_nav:cancel"})
+    if nav:
+        rows.append(nav)
+    return {"inline_keyboard": rows}
+
+
+def _normalize_date(raw: str) -> Optional[str]:
+    val = (raw or "").strip()
+    low = val.lower()
+    if low == "today":
+        return datetime.now().strftime("%Y-%m-%d")
+    if low == "yesterday":
+        return (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%d-%m-%y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(val, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def show_incomplete_trips(
+    base_db: Any,
+    chat_id: int,
+    budget_user: Dict[str, Any],
+    send_fn: Callable[..., None],
+) -> None:
+    """Display unsettled/incomplete SplitEx trips for the user."""
+    sdb = SplitExDB(base_db)
+    suser = sdb.get_or_create_user_by_email(budget_user.get("email", ""), budget_user.get("full_name"))
+    if not suser:
+        send_fn(chat_id, "⚠️ Unable to resolve your SplitEx account.")
+        return
+
+    sdb.upsert_telegram_state(chat_id=chat_id, active_mode="splitex")
+    groups = sdb.get_user_groups(suser["id"])
+
+    incomplete: List[Dict[str, Any]] = []
+    for g in groups:
+        members = sdb.get_members(g["id"])
+        expenses = sdb.get_group_expenses(g["id"])
+        transfers = simplify_debts(members, expenses)
+        if transfers or len(expenses) == 0:
+            incomplete.append({"group": g, "transfers": transfers})
+
+    if not incomplete:
+        send_fn(
+            chat_id,
+            "🎉 All your SplitEx trips are settled (or you haven't created any yet)!\n"
+            "Create a new trip in the web app under <b>SplitEx</b>.",
+            reply_markup=_kbd([("💰 Switch to Budget", "mode:budget")], columns=1, include_cancel=False),
+        )
+        return
+
+    buttons = [(f"📁 {item['group']['title']}", f"splitex_grp:{item['group']['id']}") for item in incomplete[:20]]
+    buttons.append(("💰 Switch to Budget", "mode:budget"))
+    send_fn(
+        chat_id,
+        "🤝 <b>SplitEx — Incomplete Trips</b>\nSelect a trip:",
+        reply_markup=_kbd(buttons, columns=1, include_cancel=False),
+    )
+
+
+def _prompt_trip_actions(chat_id: int, group: Dict[str, Any], send_fn: Callable[..., None]) -> None:
+    buttons = [
+        ("💸 Payment Entry", "splitex_act:pay"),
+        ("⚖️ Settle Expenses", "splitex_act:settle"),
+        ("💰 Switch to Budget", "mode:budget"),
+    ]
+    send_fn(
+        chat_id,
+        f"📁 <b>{html.escape(group['title'])}</b>\nWhat would you like to do?",
+        reply_markup=_kbd(buttons, columns=2, back_cb="splitex_nav:trips", include_cancel=False),
+    )
+
+
+def _prompt_payment_step(
+    sdb: SplitExDB,
+    chat_id: int,
+    state: Dict[str, Any],
+    send_fn: Callable[..., None],
+) -> None:
+    group_id = state.get("group_id")
+    if not group_id:
+        return
+    if not state.get("draft_date"):
+        sdb.upsert_telegram_state(
+            chat_id=chat_id, active_mode="splitex", group_id=group_id, awaiting_field="date"
+        )
+        send_fn(
+            chat_id,
+            "📅 Select the <b>Date</b> (or type <code>DD-MM-YYYY</code>):",
+            reply_markup=_kbd([("Today", "splitex_date:today"), ("Yesterday", "splitex_date:yesterday")], columns=2, back_cb="splitex_nav:trip"),
+        )
+        return
+
+    if not state.get("draft_reason"):
+        sdb.upsert_telegram_state(
+            chat_id=chat_id,
+            active_mode="splitex",
+            group_id=group_id,
+            awaiting_field="reason",
+            draft_date=state["draft_date"],
+        )
+        send_fn(
+            chat_id,
+            "📝 Enter the <b>Reason</b> (e.g., <code>Hotel booking</code>):",
+            reply_markup=_kbd([], columns=1, back_cb="splitex_nav:back_date"),
+        )
+        return
+
+    if state.get("draft_amount") is None:
+        sdb.upsert_telegram_state(
+            chat_id=chat_id,
+            active_mode="splitex",
+            group_id=group_id,
+            awaiting_field="amount",
+            draft_date=state["draft_date"],
+            draft_reason=state["draft_reason"],
+        )
+        send_fn(
+            chat_id,
+            "💵 Enter the <b>Amount</b> (e.g., <code>1200</code>):",
+            reply_markup=_kbd([], columns=1, back_cb="splitex_nav:back_reason"),
+        )
+        return
+
+    members = sdb.get_members(group_id)
+    if state.get("draft_paid_by_member_id") is None:
+        sdb.upsert_telegram_state(
+            chat_id=chat_id,
+            active_mode="splitex",
+            group_id=group_id,
+            awaiting_field="paid_by",
+            draft_date=state["draft_date"],
+            draft_reason=state["draft_reason"],
+            draft_amount=state["draft_amount"],
+        )
+        buttons = [(m["name"], f"splitex_paid:{m['id']}") for m in members]
+        send_fn(
+            chat_id,
+            "💳 <b>Paid By</b> (who paid?):",
+            reply_markup=_kbd(buttons, columns=2, back_cb="splitex_nav:back_amount"),
+        )
+        return
+
+    # All fields collected -> save equal-split expense
+    amount_val = float(state["draft_amount"])
+    shares = split_equally(amount_val, [m["id"] for m in members])
+    ok, msg = sdb.add_expense(
+        group_id=group_id,
+        expense_date=state["draft_date"],
+        reason=state["draft_reason"],
+        amount=amount_val,
+        paid_by_member_id=int(state["draft_paid_by_member_id"]),
+        split_type="equal",
+        splits=shares,
+    )
+    sdb.upsert_telegram_state(chat_id=chat_id, active_mode="splitex", group_id=group_id)
+    if not ok:
+        send_fn(chat_id, f"⚠️ {html.escape(msg)}")
+        return
+
+    payer_name = next((m["name"] for m in members if m["id"] == int(state["draft_paid_by_member_id"])), "Member")
+    send_fn(
+        chat_id,
+        "✅ <b>SplitEx Expense Saved!</b>\n\n"
+        f"• <b>Date:</b> {html.escape(state['draft_date'])}\n"
+        f"• <b>Reason:</b> {html.escape(state['draft_reason'])}\n"
+        f"• <b>Amount:</b> ₹{amount_val:,.2f}\n"
+        f"• <b>Paid By:</b> {html.escape(payer_name)}\n"
+        f"• <b>Split:</b> Equally among {len(members)} people",
+        reply_markup=_kbd(
+            [
+                ("💸 Add Another", "splitex_act:pay"),
+                ("⚖️ Settle Expenses", "splitex_act:settle"),
+                ("📁 Other Trips", "splitex_nav:trips"),
+                ("💰 Budget", "mode:budget"),
+            ],
+            columns=2,
+            include_cancel=False,
+        ),
+    )
+
+
+def handle_splitex_callback(
+    base_db: Any,
+    chat_id: int,
+    budget_user: Dict[str, Any],
+    data: str,
+    send_fn: Callable[..., None],
+) -> None:
+    sdb = SplitExDB(base_db)
+    suser = sdb.get_or_create_user_by_email(budget_user.get("email", ""), budget_user.get("full_name"))
+    if not suser:
+        send_fn(chat_id, "⚠️ Unable to resolve your SplitEx account.")
+        return
+    state = sdb.get_telegram_state(chat_id) or {"active_mode": "splitex"}
+
+    if data == "splitex_nav:trips":
+        show_incomplete_trips(base_db, chat_id, budget_user, send_fn)
+        return
+
+    if data == "splitex_nav:cancel":
+        sdb.upsert_telegram_state(chat_id=chat_id, active_mode="splitex", group_id=state.get("group_id"))
+        send_fn(
+            chat_id,
+            "🗑️ Cancelled SplitEx entry.",
+            reply_markup=_kbd([("📁 Trips", "splitex_nav:trips"), ("💰 Budget", "mode:budget")], columns=2, include_cancel=False),
+        )
+        return
+
+    if data.startswith("splitex_grp:"):
+        gid = int(data.split(":", 1)[1])
+        grp = sdb.get_group(gid, user_id=suser["id"])
+        if not grp:
+            send_fn(chat_id, "⚠️ Trip not found.")
+            return
+        sdb.upsert_telegram_state(chat_id=chat_id, active_mode="splitex", group_id=gid)
+        _prompt_trip_actions(chat_id, grp, send_fn)
+        return
+
+    gid = state.get("group_id")
+    grp = sdb.get_group(gid, user_id=suser["id"]) if gid else None
+    if not grp:
+        show_incomplete_trips(base_db, chat_id, budget_user, send_fn)
+        return
+
+    if data == "splitex_nav:trip":
+        sdb.upsert_telegram_state(chat_id=chat_id, active_mode="splitex", group_id=gid)
+        _prompt_trip_actions(chat_id, grp, send_fn)
+        return
+
+    if data == "splitex_act:pay":
+        members = sdb.get_members(gid)
+        if len(members) < 2:
+            send_fn(chat_id, "⚠️ Add at least 2 people to this trip in the web app before adding expenses.")
+            return
+        _prompt_payment_step(sdb, chat_id, {"group_id": gid}, send_fn)
+        return
+
+    if data == "splitex_act:settle":
+        members = sdb.get_members(gid)
+        expenses = sdb.get_group_expenses(gid)
+        transfers = simplify_debts(members, expenses)
+        if not transfers:
+            send_fn(
+                chat_id,
+                f"🎉 <b>{html.escape(grp['title'])}</b> is all settled up!",
+                reply_markup=_kbd([("📁 Trips", "splitex_nav:trips"), ("💰 Budget", "mode:budget")], columns=2, include_cancel=False),
+            )
+            return
+        lines = [f"⚖️ <b>Settle Expenses — {html.escape(grp['title'])}</b>\n"]
+        buttons = []
+        for idx, t in enumerate(transfers):
+            lines.append(f"• <b>{html.escape(t['from_name'])}</b> pays <b>{html.escape(t['to_name'])}</b> ₹{t['amount']:,.2f}")
+            buttons.append((f"✅ Settle: {t['from_name']} → {t['to_name']} (₹{t['amount']:,.0f})", f"splitex_settle:{idx}"))
+        send_fn(
+            chat_id,
+            "\n".join(lines),
+            reply_markup=_kbd(buttons, columns=1, back_cb="splitex_nav:trip", include_cancel=False),
+        )
+        return
+
+    if data.startswith("splitex_settle:"):
+        idx = int(data.split(":", 1)[1])
+        members = sdb.get_members(gid)
+        expenses = sdb.get_group_expenses(gid)
+        transfers = simplify_debts(members, expenses)
+        if 0 <= idx < len(transfers):
+            t = transfers[idx]
+            ok, msg = sdb.add_expense(
+                group_id=gid,
+                expense_date=datetime.now().strftime("%Y-%m-%d"),
+                reason=f"Settlement: {t['from_name']} -> {t['to_name']}",
+                amount=t["amount"],
+                paid_by_member_id=t["from_id"],
+                split_type="exact",
+                splits={t["to_id"]: t["amount"]},
+                is_settlement=True,
+            )
+            if ok:
+                send_fn(chat_id, f"✅ Recorded settlement: <b>{html.escape(t['from_name'])}</b> → <b>{html.escape(t['to_name'])}</b> ₹{t['amount']:,.2f}")
+            else:
+                send_fn(chat_id, f"⚠️ {html.escape(msg)}")
+        handle_splitex_callback(base_db, chat_id, budget_user, "splitex_act:settle", send_fn)
+        return
+
+    if data == "splitex_nav:back_date":
+        _prompt_payment_step(sdb, chat_id, {"group_id": gid}, send_fn)
+        return
+    if data == "splitex_nav:back_reason":
+        _prompt_payment_step(sdb, chat_id, {"group_id": gid, "draft_date": state.get("draft_date")}, send_fn)
+        return
+    if data == "splitex_nav:back_amount":
+        _prompt_payment_step(
+            sdb, chat_id, {"group_id": gid, "draft_date": state.get("draft_date"), "draft_reason": state.get("draft_reason")}, send_fn
+        )
+        return
+
+    if data == "splitex_date:today":
+        state["draft_date"] = datetime.now().strftime("%Y-%m-%d")
+        _prompt_payment_step(sdb, chat_id, state, send_fn)
+        return
+    if data == "splitex_date:yesterday":
+        state["draft_date"] = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        _prompt_payment_step(sdb, chat_id, state, send_fn)
+        return
+    if data.startswith("splitex_paid:"):
+        state["draft_paid_by_member_id"] = int(data.split(":", 1)[1])
+        _prompt_payment_step(sdb, chat_id, state, send_fn)
+        return
+
+
+def handle_splitex_text(
+    base_db: Any,
+    chat_id: int,
+    budget_user: Dict[str, Any],
+    text: str,
+    send_fn: Callable[..., None],
+) -> None:
+    sdb = SplitExDB(base_db)
+    state = sdb.get_telegram_state(chat_id)
+    if not state or not state.get("awaiting_field") or not state.get("group_id"):
+        show_incomplete_trips(base_db, chat_id, budget_user, send_fn)
+        return
+
+    awaiting = state["awaiting_field"]
+    if awaiting == "date":
+        norm = _normalize_date(text)
+        if not norm:
+            send_fn(chat_id, "⚠️ Invalid date. Tap Today/Yesterday or enter <code>DD-MM-YYYY</code>:")
+            return
+        state["draft_date"] = norm
+    elif awaiting == "reason":
+        if not text.strip():
+            send_fn(chat_id, "⚠️ Please enter a valid reason:")
+            return
+        state["draft_reason"] = text.strip()
+    elif awaiting == "amount":
+        m = re.search(r"^\s*(\d+(?:\.\d{1,2})?)\s*$", text)
+        if not m or float(m.group(1)) <= 0:
+            send_fn(chat_id, "⚠️ Please enter a positive number (e.g., <code>1200</code>):")
+            return
+        state["draft_amount"] = float(m.group(1))
+    else:
+        show_incomplete_trips(base_db, chat_id, budget_user, send_fn)
+        return
+
+    _prompt_payment_step(sdb, chat_id, state, send_fn)

@@ -435,6 +435,13 @@ def show_landing_page():
             st.session_state.password_setup_menu = False
             st.rerun()
 
+        # Isolated SplitEx entry point
+        st.markdown("---")
+        st.caption("Splitting bills with friends or on a trip? Track and settle shared expenses effortlessly.")
+        if st.button("SplitEx", use_container_width=True, key="splitex_enter_btn"):
+            st.session_state.splitex_active = True
+            st.rerun()
+
 
 
 def show_master_login():
@@ -2995,7 +3002,11 @@ def show_super_admin_dashboard():
 
 def main():
     """Main application logic"""
-    
+    if st.session_state.get("splitex_active"):
+        from splitex.ui import render_splitex_app
+        render_splitex_app(db)
+        return
+
     if not st.session_state.logged_in:
         show_login_page()
     else:
