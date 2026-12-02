@@ -55,6 +55,16 @@ PAYMENT_MODE_OPTIONS = [
     "Cash",
 ]
 
+FIELD_ORDER = [
+    "amount",
+    "category",
+    "subcategory",
+    "payment_mode",
+    "payment_details",
+    "date",
+    "comment",
+]
+
 WEB_APP_URL = "https://family-budget-tracker.onrender.com"
 
 _cached_bot_username: Optional[str] = None
@@ -249,7 +259,12 @@ def _build_subcategory_options(db: Any, user_id: int) -> List[str]:
     return merged
 
 
-def _build_inline_keyboard(items: List[Tuple[str, str]], columns: int = 2) -> Dict[str, Any]:
+def _build_inline_keyboard(
+    items: List[Tuple[str, str]],
+    columns: int = 2,
+    include_nav: bool = True,
+    show_back: bool = True,
+) -> Dict[str, Any]:
     rows: List[List[Dict[str, str]]] = []
     current_row: List[Dict[str, str]] = []
     for label, callback_data in items:
@@ -259,7 +274,31 @@ def _build_inline_keyboard(items: List[Tuple[str, str]], columns: int = 2) -> Di
             current_row = []
     if current_row:
         rows.append(current_row)
+    if include_nav:
+        nav_row: List[Dict[str, str]] = []
+        if show_back:
+            nav_row.append({"text": "⬅️ Back", "callback_data": "nav:back"})
+        nav_row.append({"text": "❌ Cancel", "callback_data": "nav:cancel"})
+        rows.append(nav_row)
     return {"inline_keyboard": rows}
+
+
+def _step_back(
+    db: Any,
+    chat_id: int,
+    user_id: int,
+    draft: Dict[str, Any],
+    recalculate_cb: Optional[Callable[[int, str, int, int], None]] = None,
+) -> None:
+    """Clear the previous field in FIELD_ORDER and re-prompt it."""
+    awaiting = draft.get("awaiting_field")
+    if awaiting in FIELD_ORDER:
+        idx = FIELD_ORDER.index(awaiting)
+        if idx > 0:
+            draft[FIELD_ORDER[idx]] = None
+            draft[FIELD_ORDER[idx - 1]] = None
+            draft["awaiting_field"] = FIELD_ORDER[idx - 1]
+    _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)
 
 
 def _prompt_next_missing_field(
@@ -273,7 +312,11 @@ def _prompt_next_missing_field(
     if draft.get("amount") is None:
         draft["awaiting_field"] = "amount"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
-        send_message(chat_id, "💵 Please enter the <b>amount</b> (e.g., <code>878</code>):")
+        send_message(
+            chat_id,
+            "💵 Please enter the <b>amount</b> (e.g., <code>878</code>):",
+            reply_markup=_build_inline_keyboard([], columns=1, show_back=False),
+        )
         return
 
     if not draft.get("category"):
@@ -356,7 +399,11 @@ def _prompt_next_missing_field(
         draft["awaiting_field"] = "comment"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
         if is_others:
-            send_message(chat_id, "📝 Please enter a <b>Comment</b> (required for <i>Others</i>):")
+            send_message(
+                chat_id,
+                "📝 Please enter a <b>Comment</b> (required for <i>Others</i>):",
+                reply_markup=_build_inline_keyboard([], columns=1),
+            )
         else:
             send_message(
                 chat_id,
@@ -474,9 +521,9 @@ def process_telegram_update(
             )
         return
 
-    if text.startswith("/cancel"):
+    if text.startswith("/cancel") or text.startswith("/reset"):
         db.delete_pending_expense(chat_id)
-        send_message(chat_id, "🗑️ Cancelled any active expense draft.")
+        send_message(chat_id, "🗑️ Cancelled. Send a new expense anytime (e.g., <code>878 for eb bill</code>).")
         return
 
     # Authorization check for all other messages
@@ -507,6 +554,15 @@ def process_telegram_update(
             "comment": pending.get("comment"),
             "awaiting_field": awaiting,
         }
+
+        lower_text = text.lower()
+        if lower_text in ("cancel", "reset"):
+            db.delete_pending_expense(chat_id)
+            send_message(chat_id, "🗑️ Cancelled. Send a new expense anytime (e.g., <code>878 for eb bill</code>).")
+            return
+        if lower_text in ("back", "/back"):
+            _step_back(db, chat_id, user_id, draft, recalculate_cb)
+            return
 
         if awaiting == "amount":
             num_match = re.search(r"^\s*(\d+(?:\.\d{1,2})?)\s*$", text)
@@ -596,7 +652,14 @@ def _handle_callback_query(
         "awaiting_field": pending.get("awaiting_field"),
     }
 
-    if data.startswith("cat_i:"):
+    if data == "nav:cancel":
+        db.delete_pending_expense(chat_id)
+        send_message(chat_id, "🗑️ Cancelled. Send a new expense anytime (e.g., <code>878 for eb bill</code>).")
+        return
+    elif data == "nav:back":
+        _step_back(db, chat_id, user_id, draft, recalculate_cb)
+        return
+    elif data.startswith("cat_i:"):
         try:
             idx = int(data.split(":", 1)[1])
             categories = _build_category_options(db, user_id, draft)
@@ -607,7 +670,11 @@ def _handle_callback_query(
     elif data == "sub:__other__":
         draft["awaiting_field"] = "subcategory"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
-        send_message(chat_id, "✏️ Please type the <b>Subcategory</b> name:")
+        send_message(
+            chat_id,
+            "✏️ Please type the <b>Subcategory</b> name:",
+            reply_markup=_build_inline_keyboard([], columns=1),
+        )
         return
     elif data.startswith("sub_i:"):
         try:
@@ -627,7 +694,11 @@ def _handle_callback_query(
     elif data == "bank:__other__":
         draft["awaiting_field"] = "payment_details"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
-        send_message(chat_id, "✏️ Please type the <b>Payment Details</b> (Bank / Card / UPI ID):")
+        send_message(
+            chat_id,
+            "✏️ Please type the <b>Payment Details</b> (Bank / Card / UPI ID):",
+            reply_markup=_build_inline_keyboard([], columns=1),
+        )
         return
     elif data.startswith("bank_i:"):
         try:

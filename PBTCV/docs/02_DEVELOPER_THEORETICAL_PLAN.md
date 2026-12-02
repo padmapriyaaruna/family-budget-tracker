@@ -91,6 +91,8 @@ Fields are validated and prompted in deterministic order:
 6. **`date`**: `[ Today ]` / `[ Yesterday ]` buttons or typed date (`DD-MM-YYYY`, `YYYY-MM-DD`, etc.), normalized to `YYYY-MM-DD` (`config.DATE_FORMAT`).
 7. **`comment`**: Required if `subcategory == "Others"`; otherwise optional with a `⏭️ Skip` button.
 
+*Navigation Controls:* Every prompt includes `[ ⬅️ Back ]` (`nav:back`, clearing the previous slot in `FIELD_ORDER` so the user can revise it) and `[ ❌ Cancel ]` (`nav:cancel`, deleting `pending_expenses`). Users can also type `back`, `/back`, `cancel`, `/cancel`, `reset`, or `/reset` at any step.
+
 *Callback Data Constraint:* Telegram limits `callback_data` to 64 bytes UTF-8. Indexed tokens (`cat_i:<idx>`, `sub_i:<idx>`, `pmode_i:<idx>`, `bank_i:<idx>`) are used instead of raw strings to guarantee payloads never exceed 64 bytes.
 
 ---

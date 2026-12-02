@@ -134,4 +134,4 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **`ResolutionImpossible` during Render build:** Ensure `pydantic>=2.0.0,<3.0.0` and `google-genai>=1.0.0,<1.5.0` in `requirements.txt`.
 - **`Could not authenticate with API` in Streamlit:** Confirm `family-budget-api-seyi` is awake (`/health` returns `{"status": "ok"}`) and `_fetch_api_token()` reads `data["data"]["token"]` from `/api/auth/login`.
 - **`t.me` link unreachable in browser:** ISP/network block on `t.me`; open Telegram directly, search `@bdgttrac_bot`, and send the `/start <token>` command shown in the Streamlit UI.
-- **Bot stuck mid-expense:** Send `/cancel` in Telegram to clear `pending_expenses` and start fresh.
+- **Bot stuck mid-expense or wrong choice selected:** Tap **⬅️ Back** to change the previous field, tap **❌ Cancel** (or send `/cancel`, `/reset`, `cancel`, or `reset`) in Telegram to clear `pending_expenses` and start fresh.
