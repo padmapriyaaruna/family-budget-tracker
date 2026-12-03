@@ -138,6 +138,7 @@ class SplitExDB:
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS linked_user_id INTEGER REFERENCES public.splitex_users(id) NULL",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS has_full_access BOOLEAN DEFAULT FALSE",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS access_level TEXT DEFAULT 'none'",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS invite_link TEXT NULL",
                     "ALTER TABLE public.splitex_telegram_states ADD COLUMN IF NOT EXISTS draft_split_member_ids TEXT",
                 ]
             else:
@@ -173,6 +174,7 @@ class SplitExDB:
                         linked_user_id INTEGER REFERENCES splitex_users(id),
                         has_full_access INTEGER DEFAULT 0,
                         access_level TEXT DEFAULT 'none',
+                        invite_link TEXT,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                     """,
@@ -248,6 +250,7 @@ class SplitExDB:
                     ("linked_user_id", "INTEGER"),
                     ("has_full_access", "INTEGER DEFAULT 0"),
                     ("access_level", "TEXT DEFAULT 'none'"),
+                    ("invite_link", "TEXT"),
                 ):
                     if col_def[0] not in mcols:
                         cursor.execute(f"ALTER TABLE splitex_members ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -540,18 +543,25 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, access_level, created_at
+                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, access_level, invite_link, created_at
                    FROM splitex_members WHERE group_id = ? ORDER BY id ASC""",
                 (group_id,),
             )
             return [
-                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "access_level", "created_at"])
+                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "access_level", "invite_link", "created_at"])
                 for r in cursor.fetchall()
             ]
         except Exception:
             return []
 
-    def save_member_invite_contact(self, member_id: int, group_id: int, email: str, mobile_number: str) -> Tuple[bool, Any]:
+    def save_member_invite_contact(
+        self,
+        member_id: int,
+        group_id: int,
+        email: str,
+        mobile_number: str,
+        app_base_url: str = "https://family-budget-tracker.onrender.com",
+    ) -> Tuple[bool, Any]:
         clean_email = (email or "").strip().lower()
         clean_mobile = re.sub(r"\D", "", (mobile_number or "").strip())
         if not EMAIL_REGEX.match(clean_email):
@@ -568,14 +578,16 @@ class SplitExDB:
             inv_token = grp.get("invite_token") or secrets.token_urlsafe(12)
             if not grp.get("invite_token"):
                 self.base_db._execute(cursor, "UPDATE splitex_groups SET invite_token = ? WHERE id = ?", (inv_token, group_id))
+            invite_link = f"{app_base_url.rstrip('/')}/?splitex_invite={inv_token}&user={email_prefix}"
             self.base_db._execute(
                 cursor,
-                "UPDATE splitex_members SET email = ?, email_prefix = ?, mobile_number = ? WHERE id = ? AND group_id = ?",
-                (clean_email, email_prefix, clean_mobile, member_id, group_id),
+                "UPDATE splitex_members SET email = ?, email_prefix = ?, mobile_number = ?, invite_link = ? WHERE id = ? AND group_id = ?",
+                (clean_email, email_prefix, clean_mobile, invite_link, member_id, group_id),
             )
             self.base_db.conn.commit()
             return True, {
                 "invite_token": inv_token,
+                "invite_link": invite_link,
                 "email": clean_email,
                 "email_prefix": email_prefix,
                 "mobile_number": clean_mobile,

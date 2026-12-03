@@ -36,6 +36,7 @@ def _init_splitex_state() -> None:
         "splitex_invite_token": None,
         "splitex_invite_user_prefix": None,
         "splitex_readonly_mode": False,
+        "splitex_show_ro_link_group_id": None,
         "splitex_send_link_member_id": None,
         "splitex_last_wa_info": None,
         "splitex_forgot_mode": None,  # None | 'request' | 'popup' | 'reset'
@@ -439,12 +440,27 @@ def _render_people_section(
                         status_txt = " — 🔵 Add Access"
                     else:
                         status_txt = " — 🟡 View Only"
-                mc1.write(f"👤 **{m['name']}**{status_txt}")
+                email_txt = f" (`{m['email']}`)" if m.get("email") else ""
+                mc1.write(f"👤 **{m['name']}**{email_txt}{status_txt}")
 
                 with mc2:
-                    if st.button("📤 Send Link", key=f"splitex_send_link_btn_{m['id']}", use_container_width=True):
+                    has_saved_link = bool(m.get("invite_link"))
+                    link_btn_label = "🔁 Resend Link" if has_saved_link else "📤 Send Link"
+                    if st.button(link_btn_label, key=f"splitex_send_link_btn_{m['id']}", use_container_width=True):
                         st.session_state.splitex_send_link_member_id = m["id"]
-                        st.session_state.splitex_last_wa_info = None
+                        if has_saved_link and m.get("mobile_number"):
+                            saved_url = m["invite_link"]
+                            msg_text = (
+                                f"Hi {m['name']}, you've been added to '{group['title']}' on SplitEx. "
+                                f"Sign in or register to view/manage shared expenses here: {saved_url}"
+                            )
+                            st.session_state.splitex_last_wa_info = {
+                                "invite_url": saved_url,
+                                "wa_url": f"https://wa.me/91{m['mobile_number']}?text={quote(msg_text)}",
+                                "member_name": m["name"],
+                            }
+                        else:
+                            st.session_state.splitex_last_wa_info = None
                         st.rerun()
 
                 with mc3:
@@ -501,12 +517,14 @@ def _render_people_section(
                             st.session_state.splitex_last_wa_info = None
                             st.rerun()
                         if gen_btn:
-                            ok, res = sdb.save_member_invite_contact(target_mid, group_id, inv_email, inv_mobile)
+                            ok, res = sdb.save_member_invite_contact(
+                                target_mid, group_id, inv_email, inv_mobile, app_base_url=_get_app_base_url()
+                            )
                             if ok:
-                                invite_url = f"{_get_app_base_url()}/?splitex_invite={res['invite_token']}&user={res['email_prefix']}"
+                                invite_url = res["invite_link"]
                                 msg_text = (
                                     f"Hi {target_member['name']}, you've been added to '{group['title']}' on SplitEx. "
-                                    f"View or manage shared expenses here: {invite_url}"
+                                    f"Sign in or register to view/manage shared expenses here: {invite_url}"
                                 )
                                 wa_url = f"https://wa.me/91{res['mobile_number']}?text={quote(msg_text)}"
                                 st.session_state.splitex_last_wa_info = {
@@ -798,26 +816,8 @@ def _render_invite_landing(sdb: SplitExDB, base_db: Any, invite_token: str, emai
         _render_dashboard(sdb, grp, members, can_edit=False, is_creator_or_sa=False)
         return
 
-    # Active link modal: Read-Only Mode vs Sign In
-    if st.session_state.get("splitex_auth_mode") in ("signin", "signup", "superadmin"):
-        _render_auth(sdb, base_db, invite_group=grp, prefill_email=prefill_email)
-        return
-
-    _render_header(show_logout=False)
-    _, mid, _ = st.columns([1, 2, 1])
-    with mid:
-        with st.container(border=True):
-            st.subheader(f"🤝 You're invited to '{grp['title']}'")
-            st.write("Choose how you'd like to continue:")
-            c1, c2 = st.columns(2)
-            with c1:
-                if st.button("👁️ Read-Only Mode", key="splitex_inv_ro", use_container_width=True):
-                    st.session_state.splitex_readonly_mode = True
-                    st.rerun()
-            with c2:
-                if st.button("🔑 Sign In", key="splitex_inv_si", use_container_width=True, type="primary"):
-                    st.session_state.splitex_auth_mode = "signin"
-                    st.rerun()
+    # Personalized invite link -> go directly to Sign In / New User (no Read-Only option)
+    _render_auth(sdb, base_db, invite_group=grp, prefill_email=prefill_email)
 
 
 def render_splitex_app(base_db: Any) -> None:
@@ -829,9 +829,12 @@ def render_splitex_app(base_db: Any) -> None:
     try:
         qp_invite = st.query_params.get("splitex_invite")
         qp_user = st.query_params.get("user")
+        qp_mode = st.query_params.get("mode")
         if qp_invite and not st.session_state.get("splitex_invite_token"):
             st.session_state.splitex_invite_token = str(qp_invite)
             st.session_state.splitex_invite_user_prefix = str(qp_user) if qp_user else None
+            if qp_mode and str(qp_mode).lower() == "readonly":
+                st.session_state.splitex_readonly_mode = True
     except Exception:
         pass
 
@@ -860,7 +863,23 @@ def render_splitex_app(base_db: Any) -> None:
             can_edit = (access_level == "full")
             st.markdown("---")
             settled_txt = " *(🔒 Settled)*" if bool(grp.get("is_settled")) else ""
-            st.markdown(f"### 📁 Active Group: **{grp['title']}**{settled_txt}")
+            hc1, hc2 = st.columns([4, 1.5])
+            with hc1:
+                st.markdown(f"### 📁 Active Group: **{grp['title']}**{settled_txt}")
+            with hc2:
+                if st.button("👁️ Read Only Link", key=f"splitex_ro_link_btn_{group_id}", use_container_width=True):
+                    cur_ro = st.session_state.get("splitex_show_ro_link_group_id")
+                    st.session_state.splitex_show_ro_link_group_id = None if cur_ro == group_id else group_id
+                    st.rerun()
+
+            if st.session_state.get("splitex_show_ro_link_group_id") == group_id and grp.get("invite_token"):
+                ro_url = f"{_get_app_base_url()}/?splitex_invite={grp['invite_token']}&mode=readonly"
+                ro_wa_msg = f"View '{grp['title']}' shared expenses (Read-Only) on SplitEx: {ro_url}"
+                ro_wa_url = f"https://wa.me/?text={quote(ro_wa_msg)}"
+                with st.container(border=True):
+                    st.markdown("**👁️ Common Read-Only Link** *(anyone with this link can view expenses without editing)*")
+                    st.code(ro_url, language="text")
+                    st.link_button("📲 Share Read-Only via WhatsApp", ro_wa_url, use_container_width=True)
 
             if access_level == "none":
                 st.warning("👁️ **View-Only Access:** You can view all expenses and balances. Ask the Group Creator for **Grant Add Access** or **Grant Full Access**.")
