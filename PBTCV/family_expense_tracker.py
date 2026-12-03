@@ -437,6 +437,23 @@ def show_landing_page():
 
         # Isolated SplitEx entry point
         st.markdown("---")
+        st.markdown(
+            """
+            <style>
+            .st-key-splitex_enter_btn button {
+                background-color: #16a34a !important;
+                color: #ffffff !important;
+                font-weight: 700 !important;
+                border: none !important;
+            }
+            .st-key-splitex_enter_btn button:hover {
+                background-color: #15803d !important;
+                color: #ffffff !important;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
         st.caption("Splitting bills with friends or on a trip? Track and settle shared expenses effortlessly.")
         if st.button("SplitEx", use_container_width=True, key="splitex_enter_btn"):
             st.session_state.splitex_active = True

@@ -137,6 +137,7 @@ class SplitExDB:
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS mobile_number TEXT NULL",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS linked_user_id INTEGER REFERENCES public.splitex_users(id) NULL",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS has_full_access BOOLEAN DEFAULT FALSE",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS access_level TEXT DEFAULT 'none'",
                     "ALTER TABLE public.splitex_telegram_states ADD COLUMN IF NOT EXISTS draft_split_member_ids TEXT",
                 ]
             else:
@@ -171,6 +172,7 @@ class SplitExDB:
                         mobile_number TEXT,
                         linked_user_id INTEGER REFERENCES splitex_users(id),
                         has_full_access INTEGER DEFAULT 0,
+                        access_level TEXT DEFAULT 'none',
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                     """,
@@ -245,6 +247,7 @@ class SplitExDB:
                     ("mobile_number", "TEXT"),
                     ("linked_user_id", "INTEGER"),
                     ("has_full_access", "INTEGER DEFAULT 0"),
+                    ("access_level", "TEXT DEFAULT 'none'"),
                 ):
                     if col_def[0] not in mcols:
                         cursor.execute(f"ALTER TABLE splitex_members ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -537,12 +540,12 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, created_at
+                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, access_level, created_at
                    FROM splitex_members WHERE group_id = ? ORDER BY id ASC""",
                 (group_id,),
             )
             return [
-                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "created_at"])
+                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "access_level", "created_at"])
                 for r in cursor.fetchall()
             ]
         except Exception:
@@ -620,15 +623,17 @@ class SplitExDB:
             self.base_db.conn.rollback()
             print(f"⚠️ link_user_to_member error: {e}")
 
-    def set_member_access(self, member_id: int, group_id: int, grant: bool) -> bool:
+    def set_member_access_level(self, member_id: int, group_id: int, level: str) -> bool:
+        """Set member access level to 'none', 'add', or 'full'."""
+        clean_level = level if level in ("none", "add", "full") else "none"
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
-            val: Any = bool(grant) if self.use_postgres else (1 if grant else 0)
+            full_val: Any = (clean_level == "full") if self.use_postgres else (1 if clean_level == "full" else 0)
             self.base_db._execute(
                 cursor,
-                "UPDATE splitex_members SET has_full_access = ? WHERE id = ? AND group_id = ?",
-                (val, member_id, group_id),
+                "UPDATE splitex_members SET access_level = ?, has_full_access = ? WHERE id = ? AND group_id = ?",
+                (clean_level, full_val, member_id, group_id),
             )
             self.base_db.conn.commit()
             return True
@@ -636,18 +641,29 @@ class SplitExDB:
             self.base_db.conn.rollback()
             return False
 
-    def user_has_full_access(self, group_id: int, user_id: int, is_superadmin: bool = False) -> bool:
+    def set_member_access(self, member_id: int, group_id: int, grant: bool) -> bool:
+        return self.set_member_access_level(member_id, group_id, "full" if grant else "none")
+
+    def get_user_access_level(self, group_id: int, user_id: int, is_superadmin: bool = False) -> str:
+        """Return 'full', 'add', or 'none' for user_id in group_id."""
         if is_superadmin:
-            return True
+            return "full"
         grp = self.get_group(group_id)
         if not grp:
-            return False
+            return "none"
         if grp["user_id"] == user_id:
-            return True
+            return "full"
         for m in self.get_members(group_id):
-            if m.get("linked_user_id") == user_id and bool(m.get("has_full_access")):
-                return True
-        return False
+            if m.get("linked_user_id") == user_id:
+                lvl = (m.get("access_level") or "none").lower()
+                if lvl == "full" or bool(m.get("has_full_access")):
+                    return "full"
+                if lvl == "add":
+                    return "add"
+        return "none"
+
+    def user_has_full_access(self, group_id: int, user_id: int, is_superadmin: bool = False) -> bool:
+        return self.get_user_access_level(group_id, user_id, is_superadmin=is_superadmin) == "full"
 
     # ==================== Password Reset ====================
 

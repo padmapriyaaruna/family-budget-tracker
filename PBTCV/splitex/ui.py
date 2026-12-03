@@ -428,12 +428,17 @@ def _render_people_section(
         if is_creator_or_sa and not readonly:
             st.markdown("")
             for m in members:
-                mc1, mc2, mc3, mc4 = st.columns([3, 2, 2, 1])
+                mc1, mc2, mc3, mc4, mc5 = st.columns([3, 1.5, 1.8, 1.8, 1])
                 linked_uid = m.get("linked_user_id")
-                has_access = bool(m.get("has_full_access"))
+                cur_lvl = (m.get("access_level") or ("full" if bool(m.get("has_full_access")) else "none")).lower()
                 status_txt = ""
                 if linked_uid:
-                    status_txt = " — 🟢 Access Granted" if has_access else " — 🟡 Registered (Pending Approval)"
+                    if cur_lvl == "full":
+                        status_txt = " — 🟢 Full Access"
+                    elif cur_lvl == "add":
+                        status_txt = " — 🔵 Add Access"
+                    else:
+                        status_txt = " — 🟡 View Only"
                 mc1.write(f"👤 **{m['name']}**{status_txt}")
 
                 with mc2:
@@ -443,16 +448,26 @@ def _render_people_section(
                         st.rerun()
 
                 with mc3:
-                    if linked_uid and not has_access:
-                        if st.button("✅ Grant Access", key=f"splitex_grant_{m['id']}", use_container_width=True, type="primary"):
-                            sdb.set_member_access(m["id"], group_id, True)
+                    if linked_uid and cur_lvl != "add":
+                        if st.button("➕ Grant Add Access", key=f"splitex_grant_add_{m['id']}", use_container_width=True):
+                            sdb.set_member_access_level(m["id"], group_id, "add")
                             st.rerun()
-                    elif linked_uid and has_access:
-                        if st.button("Revoke Access", key=f"splitex_revoke_{m['id']}", use_container_width=True):
-                            sdb.set_member_access(m["id"], group_id, False)
+                    elif linked_uid and cur_lvl == "add":
+                        if st.button("Revoke", key=f"splitex_revoke_add_{m['id']}", use_container_width=True):
+                            sdb.set_member_access_level(m["id"], group_id, "none")
                             st.rerun()
 
                 with mc4:
+                    if linked_uid and cur_lvl != "full":
+                        if st.button("✅ Grant Full Access", key=f"splitex_grant_full_{m['id']}", use_container_width=True, type="primary"):
+                            sdb.set_member_access_level(m["id"], group_id, "full")
+                            st.rerun()
+                    elif linked_uid and cur_lvl == "full":
+                        if st.button("Revoke", key=f"splitex_revoke_full_{m['id']}", use_container_width=True):
+                            sdb.set_member_access_level(m["id"], group_id, "none")
+                            st.rerun()
+
+                with mc5:
                     if st.button("Remove", key=f"splitex_rm_m_{m['id']}", use_container_width=True):
                         ok, msg = sdb.delete_member(m["id"], group_id)
                         if ok:
@@ -840,17 +855,21 @@ def render_splitex_app(base_db: Any) -> None:
         grp = sdb.get_group(group_id, user_id=None if is_sa else user["id"])
         if grp:
             is_creator_or_sa = is_sa or (grp["user_id"] == user["id"])
-            can_edit = sdb.user_has_full_access(group_id, user["id"], is_superadmin=is_sa)
+            access_level = sdb.get_user_access_level(group_id, user["id"], is_superadmin=is_sa)
+            can_add = access_level in ("add", "full")
+            can_edit = (access_level == "full")
             st.markdown("---")
             settled_txt = " *(🔒 Settled)*" if bool(grp.get("is_settled")) else ""
             st.markdown(f"### 📁 Active Group: **{grp['title']}**{settled_txt}")
 
-            if not can_edit:
-                st.warning("👁️ **View-Only Access:** You can view all expenses and balances. Ask the Group Creator to click **Grant Access** for full edit control.")
+            if access_level == "none":
+                st.warning("👁️ **View-Only Access:** You can view all expenses and balances. Ask the Group Creator for **Grant Add Access** or **Grant Full Access**.")
+            elif access_level == "add":
+                st.info("🔵 **Add-Only Access:** You can add new expenses, but cannot edit or delete existing expenses.")
 
             members = _render_people_section(sdb, grp, is_creator_or_sa=is_creator_or_sa, readonly=not can_edit)
             if len(members) >= 2:
-                if can_edit:
+                if can_add:
                     st.markdown("---")
                     _render_add_expense(sdb, group_id, members)
                 _render_dashboard(sdb, grp, members, can_edit=can_edit, is_creator_or_sa=is_creator_or_sa)
