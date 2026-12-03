@@ -444,12 +444,14 @@ def _render_people_section(
                 mc1.write(f"👤 **{m['name']}**{email_txt}{status_txt}")
 
                 with mc2:
-                    has_saved_link = bool(m.get("invite_link"))
+                    saved_url = m.get("invite_link")
+                    if not saved_url and m.get("email_prefix") and group.get("invite_token"):
+                        saved_url = f"{_get_app_base_url()}/?splitex_invite={group['invite_token']}&user={m['email_prefix']}"
+                    has_saved_link = bool(saved_url)
                     link_btn_label = "🔁 Resend Link" if has_saved_link else "📤 Send Link"
                     if st.button(link_btn_label, key=f"splitex_send_link_btn_{m['id']}", use_container_width=True):
                         st.session_state.splitex_send_link_member_id = m["id"]
                         if has_saved_link and m.get("mobile_number"):
-                            saved_url = m["invite_link"]
                             msg_text = (
                                 f"Hi {m['name']}, you've been added to '{group['title']}' on SplitEx. "
                                 f"Sign in or register to view/manage shared expenses here: {saved_url}"
