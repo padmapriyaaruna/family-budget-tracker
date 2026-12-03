@@ -216,21 +216,34 @@ def _render_auth(sdb: SplitExDB, base_db: Any, invite_group: Optional[Dict[str, 
             _render_forgot_password(sdb)
             return
 
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            if st.button("Sign In", key="splitex_btn_signin", use_container_width=True, type="primary"):
-                st.session_state.splitex_auth_mode = "signin"
-                st.rerun()
-        with c2:
-            if st.button("New User", key="splitex_btn_newuser", use_container_width=True):
-                st.session_state.splitex_auth_mode = "signup"
-                st.rerun()
-        with c3:
-            if st.button("🔱 SuperAdmin", key="splitex_btn_superadmin", use_container_width=True):
-                st.session_state.splitex_auth_mode = "superadmin"
-                st.rerun()
-
-        mode = st.session_state.get("splitex_auth_mode") or "signin"
+        if invite_group is not None:
+            c1, c2 = st.columns(2)
+            with c1:
+                if st.button("Sign In", key="splitex_btn_signin", use_container_width=True, type="primary"):
+                    st.session_state.splitex_auth_mode = "signin"
+                    st.rerun()
+            with c2:
+                if st.button("New User", key="splitex_btn_newuser", use_container_width=True):
+                    st.session_state.splitex_auth_mode = "signup"
+                    st.rerun()
+            mode = st.session_state.get("splitex_auth_mode")
+            if mode not in ("signin", "signup"):
+                mode = "signin"
+        else:
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                if st.button("Sign In", key="splitex_btn_signin", use_container_width=True, type="primary"):
+                    st.session_state.splitex_auth_mode = "signin"
+                    st.rerun()
+            with c2:
+                if st.button("New User", key="splitex_btn_newuser", use_container_width=True):
+                    st.session_state.splitex_auth_mode = "signup"
+                    st.rerun()
+            with c3:
+                if st.button("🔱 SuperAdmin", key="splitex_btn_superadmin", use_container_width=True):
+                    st.session_state.splitex_auth_mode = "superadmin"
+                    st.rerun()
+            mode = st.session_state.get("splitex_auth_mode") or "signin"
         st.markdown("---")
 
         if mode == "signin":
