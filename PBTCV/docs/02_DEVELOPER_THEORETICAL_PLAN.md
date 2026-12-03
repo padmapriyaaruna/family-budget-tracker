@@ -18,8 +18,9 @@
 4. **Frontend Layer (`family_expense_tracker.py` — Streamlit)**
    - Captures backend JWT on login (`_fetch_api_token`) and renders `render_telegram_panel()` in the main area.
 5. **Isolated SplitEx Module (`splitex/` — Web + Telegram)**
-   - Zero-collision namespace: all tables (`splitex_users`, `splitex_groups`, `splitex_members`, `splitex_expenses`, `splitex_expense_splits`, `splitex_telegram_states`), session keys (`splitex_*`), and CSS classes (`splitex-*`) are isolated from Budget Tracker.
-   - Web auth uses PBKDF2-HMAC-SHA256 (`splitex_users`); Telegram users linked in `public.users` get automatic SplitEx access mapped by email (`get_or_create_user_by_email`).
+   - Zero-collision namespace: all tables (`splitex_users`, `splitex_groups`, `splitex_members`, `splitex_expenses`, `splitex_expense_splits`, `splitex_password_resets`, `splitex_telegram_states`), session keys (`splitex_*`), and CSS classes (`splitex-*`) are isolated from Budget Tracker.
+   - Web auth uses PBKDF2-HMAC-SHA256 (`splitex_users`), on-screen 15-minute reset tokens (`splitex_password_resets`), and reuses Budget Tracker's `superadmin` login (`base_db.authenticate_user('superadmin', ...)`) for the global SuperAdmin Dashboard.
+   - Member invite links (`/?splitex_invite=<token>&user=<email_prefix>`) are shared via `https://wa.me/91<10-digit-mobile>?text=...`, support **Read-Only Mode** vs. **Sign In**, require Creator **Grant Access** (`has_full_access`) for editing, and auto-expire (`is_settled = TRUE`) once all balances settle to ₹0.00.
    - Settlement engine (`splitex/engine.py`) computes per-member net balances (`paid - share`) and greedy minimum-transfer debt simplification (`simplify_debts`).
    - Telegram `/start` and `/menu` present `💰 Budget` and `🤝 SplitEx`; SplitEx lists incomplete trips (`len(transfers) > 0` or `0` expenses) and supports **Payment Entry** (`Date` → `Reason` → `Amount` → `Paid By` → `Equal Split` or `Custom Split` participant checkboxes) and **Settle Expenses**. Both Web and Telegram share the same two-step Equal vs. Custom Split selection.
 

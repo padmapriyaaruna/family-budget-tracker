@@ -357,6 +357,7 @@ def handle_splitex_callback(
                 is_settlement=True,
             )
             if ok:
+                sdb.check_and_auto_settle_group(gid)
                 send_fn(chat_id, f"✅ Recorded settlement: <b>{html.escape(t['from_name'])}</b> → <b>{html.escape(t['to_name'])}</b> ₹{t['amount']:,.2f}")
             else:
                 send_fn(chat_id, f"⚠️ {html.escape(msg)}")

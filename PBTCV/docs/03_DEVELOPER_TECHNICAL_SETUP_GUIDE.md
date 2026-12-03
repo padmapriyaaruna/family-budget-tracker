@@ -68,6 +68,7 @@ ALTER TABLE public.pending_expenses
 |---|---|---|
 | `DATABASE_URL` | Yes | Neon PostgreSQL connection string |
 | `GEMINI_API_KEY` | Yes | Google AI Studio key for in-app chatbot |
+| `APP_BASE_URL` | Optional | Public Streamlit URL for SplitEx WhatsApp invite links (defaults to `https://family-budget-tracker.onrender.com`) |
 | `API_BASE_URL` | Optional | Defaults to `https://family-budget-api-seyi.onrender.com` |
 | `JWT_SECRET_KEY` | Optional | If shared with API, allows minting JWT without re-prompting password |
 

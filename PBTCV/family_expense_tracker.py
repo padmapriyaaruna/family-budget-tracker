@@ -3002,6 +3002,12 @@ def show_super_admin_dashboard():
 
 def main():
     """Main application logic"""
+    try:
+        if st.query_params.get("splitex_invite"):
+            st.session_state.splitex_active = True
+    except Exception:
+        pass
+
     if st.session_state.get("splitex_active"):
         from splitex.ui import render_splitex_app
         render_splitex_app(db)

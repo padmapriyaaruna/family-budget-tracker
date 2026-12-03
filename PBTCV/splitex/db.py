@@ -2,15 +2,24 @@
 Isolated database layer for SplitEx (all tables prefixed with splitex_).
 Reuses the existing MultiUserDB connection cleanly without altering Budget Tracker tables.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import hmac
 import re
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
 
+from splitex.engine import simplify_debts
+
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MOBILE_10_REGEX = re.compile(r"^\d{10}$")
+
+
+def strip_email_domain(email: str) -> str:
+    """Return URL-safe prefix before @ from an email address."""
+    local_part = (email or "").strip().split("@")[0]
+    return re.sub(r"[^a-zA-Z0-9._-]", "", local_part).lower()
 
 
 def _hash_password(password: str) -> str:
@@ -110,6 +119,24 @@ class SplitExDB:
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                     """,
+                    """
+                    CREATE TABLE IF NOT EXISTS public.splitex_password_resets (
+                        id SERIAL PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES public.splitex_users(id) ON DELETE CASCADE,
+                        token TEXT UNIQUE NOT NULL,
+                        expires_at TIMESTAMP NOT NULL,
+                        is_used BOOLEAN DEFAULT FALSE,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """,
+                    "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS invite_token TEXT UNIQUE",
+                    "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS is_settled BOOLEAN DEFAULT FALSE",
+                    "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS settled_at TIMESTAMP NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS email TEXT NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS email_prefix TEXT NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS mobile_number TEXT NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS linked_user_id INTEGER REFERENCES public.splitex_users(id) NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS has_full_access BOOLEAN DEFAULT FALSE",
                     "ALTER TABLE public.splitex_telegram_states ADD COLUMN IF NOT EXISTS draft_split_member_ids TEXT",
                 ]
             else:
@@ -128,6 +155,9 @@ class SplitExDB:
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         user_id INTEGER NOT NULL REFERENCES splitex_users(id) ON DELETE CASCADE,
                         title TEXT NOT NULL,
+                        invite_token TEXT,
+                        is_settled INTEGER DEFAULT 0,
+                        settled_at TIMESTAMP,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                     """,
@@ -136,6 +166,11 @@ class SplitExDB:
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         group_id INTEGER NOT NULL REFERENCES splitex_groups(id) ON DELETE CASCADE,
                         name TEXT NOT NULL,
+                        email TEXT,
+                        email_prefix TEXT,
+                        mobile_number TEXT,
+                        linked_user_id INTEGER REFERENCES splitex_users(id),
+                        has_full_access INTEGER DEFAULT 0,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                     """,
@@ -175,6 +210,16 @@ class SplitExDB:
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                     """,
+                    """
+                    CREATE TABLE IF NOT EXISTS splitex_password_resets (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES splitex_users(id) ON DELETE CASCADE,
+                        token TEXT UNIQUE NOT NULL,
+                        expires_at TIMESTAMP NOT NULL,
+                        is_used INTEGER DEFAULT 0,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """,
                 ]
             for stmt in stmts:
                 self.base_db._execute(cursor, stmt)
@@ -183,6 +228,32 @@ class SplitExDB:
                 cols = [c[1] for c in cursor.fetchall()]
                 if "draft_split_member_ids" not in cols:
                     cursor.execute("ALTER TABLE splitex_telegram_states ADD COLUMN draft_split_member_ids TEXT")
+                cursor.execute("PRAGMA table_info(splitex_groups)")
+                gcols = [c[1] for c in cursor.fetchall()]
+                if "invite_token" not in gcols:
+                    cursor.execute("ALTER TABLE splitex_groups ADD COLUMN invite_token TEXT")
+                if "is_settled" not in gcols:
+                    cursor.execute("ALTER TABLE splitex_groups ADD COLUMN is_settled INTEGER DEFAULT 0")
+                if "settled_at" not in gcols:
+                    cursor.execute("ALTER TABLE splitex_groups ADD COLUMN settled_at TIMESTAMP")
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_splitex_groups_invite_token ON splitex_groups(invite_token)")
+                cursor.execute("PRAGMA table_info(splitex_members)")
+                mcols = [c[1] for c in cursor.fetchall()]
+                for col_def in (
+                    ("email", "TEXT"),
+                    ("email_prefix", "TEXT"),
+                    ("mobile_number", "TEXT"),
+                    ("linked_user_id", "INTEGER"),
+                    ("has_full_access", "INTEGER DEFAULT 0"),
+                ):
+                    if col_def[0] not in mcols:
+                        cursor.execute(f"ALTER TABLE splitex_members ADD COLUMN {col_def[0]} {col_def[1]}")
+
+            # Backfill missing invite_token on existing groups
+            self.base_db._execute(cursor, "SELECT id FROM splitex_groups WHERE invite_token IS NULL OR TRIM(invite_token) = ''")
+            for row in cursor.fetchall():
+                gid = row["id"] if isinstance(row, dict) else row[0]
+                self.base_db._execute(cursor, "UPDATE splitex_groups SET invite_token = ? WHERE id = ?", (secrets.token_urlsafe(12), gid))
             self.base_db.conn.commit()
         except Exception as e:
             print(f"⚠️ SplitEx table migration error: {e}")
@@ -293,20 +364,21 @@ class SplitExDB:
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
+            inv_token = secrets.token_urlsafe(12)
             if self.use_postgres:
                 self.base_db._execute(
                     cursor,
-                    "INSERT INTO splitex_groups (user_id, title) VALUES (?, ?) RETURNING id, user_id, title, created_at",
-                    (user_id, clean_title),
+                    "INSERT INTO splitex_groups (user_id, title, invite_token) VALUES (?, ?, ?) RETURNING id, user_id, title, invite_token, is_settled, settled_at, created_at",
+                    (user_id, clean_title, inv_token),
                 )
-                grp = self._row_to_dict(cursor.fetchone(), ["id", "user_id", "title", "created_at"])
+                grp = self._row_to_dict(cursor.fetchone(), ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"])
             else:
                 self.base_db._execute(
                     cursor,
-                    "INSERT INTO splitex_groups (user_id, title) VALUES (?, ?)",
-                    (user_id, clean_title),
+                    "INSERT INTO splitex_groups (user_id, title, invite_token) VALUES (?, ?, ?)",
+                    (user_id, clean_title, inv_token),
                 )
-                grp = {"id": cursor.lastrowid, "user_id": user_id, "title": clean_title}
+                grp = {"id": cursor.lastrowid, "user_id": user_id, "title": clean_title, "invite_token": inv_token, "is_settled": 0, "settled_at": None}
             self.base_db.conn.commit()
             return True, grp
         except Exception as e:
@@ -319,12 +391,52 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                "SELECT id, user_id, title, created_at FROM splitex_groups WHERE user_id = ? ORDER BY id DESC",
+                "SELECT id, user_id, title, invite_token, is_settled, settled_at, created_at FROM splitex_groups WHERE user_id = ? ORDER BY id DESC",
                 (user_id,),
             )
-            return [self._row_to_dict(r, ["id", "user_id", "title", "created_at"]) for r in cursor.fetchall()]
+            return [self._row_to_dict(r, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"]) for r in cursor.fetchall()]
         except Exception as e:
             print(f"⚠️ get_user_groups error: {e}")
+            return []
+
+    def get_accessible_groups(self, user_id: int) -> List[Dict[str, Any]]:
+        """Return groups created by user_id plus groups shared with user_id via invite link."""
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """SELECT DISTINCT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.created_at
+                   FROM splitex_groups g
+                   LEFT JOIN splitex_members m ON m.group_id = g.id AND m.linked_user_id = ?
+                   WHERE g.user_id = ? OR m.linked_user_id = ?
+                   ORDER BY g.id DESC""",
+                (user_id, user_id, user_id),
+            )
+            return [self._row_to_dict(r, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"]) for r in cursor.fetchall()]
+        except Exception as e:
+            print(f"⚠️ get_accessible_groups error: {e}")
+            return []
+
+    def get_all_groups_superadmin(self) -> List[Dict[str, Any]]:
+        """Return all SplitEx groups across all users with creator info."""
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """SELECT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.created_at,
+                          u.name AS creator_name, u.email AS creator_email
+                   FROM splitex_groups g
+                   LEFT JOIN splitex_users u ON g.user_id = u.id
+                   ORDER BY g.id DESC""",
+            )
+            return [
+                self._row_to_dict(r, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at", "creator_name", "creator_email"])
+                for r in cursor.fetchall()
+            ]
+        except Exception as e:
+            print(f"⚠️ get_all_groups_superadmin error: {e}")
             return []
 
     def get_group(self, group_id: int, user_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
@@ -334,19 +446,63 @@ class SplitExDB:
             if user_id is not None:
                 self.base_db._execute(
                     cursor,
-                    "SELECT id, user_id, title, created_at FROM splitex_groups WHERE id = ? AND user_id = ?",
-                    (group_id, user_id),
+                    """SELECT DISTINCT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.created_at
+                       FROM splitex_groups g
+                       LEFT JOIN splitex_members m ON m.group_id = g.id AND m.linked_user_id = ?
+                       WHERE g.id = ? AND (g.user_id = ? OR m.linked_user_id = ?)""",
+                    (user_id, group_id, user_id, user_id),
                 )
             else:
                 self.base_db._execute(
                     cursor,
-                    "SELECT id, user_id, title, created_at FROM splitex_groups WHERE id = ?",
+                    "SELECT id, user_id, title, invite_token, is_settled, settled_at, created_at FROM splitex_groups WHERE id = ?",
                     (group_id,),
                 )
             row = cursor.fetchone()
-            return self._row_to_dict(row, ["id", "user_id", "title", "created_at"]) if row else None
+            return self._row_to_dict(row, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"]) if row else None
         except Exception:
             return None
+
+    def get_group_by_invite_token(self, invite_token: str) -> Optional[Dict[str, Any]]:
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                "SELECT id, user_id, title, invite_token, is_settled, settled_at, created_at FROM splitex_groups WHERE invite_token = ?",
+                ((invite_token or "").strip(),),
+            )
+            row = cursor.fetchone()
+            return self._row_to_dict(row, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"]) if row else None
+        except Exception:
+            return None
+
+    def mark_group_settled(self, group_id: int) -> bool:
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            settled_val: Any = True if self.use_postgres else 1
+            self.base_db._execute(
+                cursor,
+                "UPDATE splitex_groups SET is_settled = ?, settled_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (settled_val, group_id),
+            )
+            self.base_db.conn.commit()
+            return True
+        except Exception:
+            self.base_db.conn.rollback()
+            return False
+
+    def check_and_auto_settle_group(self, group_id: int) -> bool:
+        """Auto-mark group settled if it has >=1 expense and all net balances are zero."""
+        members = self.get_members(group_id)
+        expenses = self.get_group_expenses(group_id)
+        if not expenses:
+            return False
+        transfers = simplify_debts(members, expenses)
+        if not transfers:
+            return self.mark_group_settled(group_id)
+        return False
 
     # ==================== Members ====================
 
@@ -381,12 +537,179 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                "SELECT id, group_id, name, created_at FROM splitex_members WHERE group_id = ? ORDER BY id ASC",
+                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, created_at
+                   FROM splitex_members WHERE group_id = ? ORDER BY id ASC""",
                 (group_id,),
             )
-            return [self._row_to_dict(r, ["id", "group_id", "name", "created_at"]) for r in cursor.fetchall()]
+            return [
+                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "created_at"])
+                for r in cursor.fetchall()
+            ]
         except Exception:
             return []
+
+    def save_member_invite_contact(self, member_id: int, group_id: int, email: str, mobile_number: str) -> Tuple[bool, Any]:
+        clean_email = (email or "").strip().lower()
+        clean_mobile = re.sub(r"\D", "", (mobile_number or "").strip())
+        if not EMAIL_REGEX.match(clean_email):
+            return False, "Please enter a valid Email ID."
+        if not MOBILE_10_REGEX.match(clean_mobile):
+            return False, "Please enter a valid 10-digit mobile number."
+        email_prefix = strip_email_domain(clean_email)
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            grp = self.get_group(group_id)
+            if not grp:
+                return False, "Group not found."
+            inv_token = grp.get("invite_token") or secrets.token_urlsafe(12)
+            if not grp.get("invite_token"):
+                self.base_db._execute(cursor, "UPDATE splitex_groups SET invite_token = ? WHERE id = ?", (inv_token, group_id))
+            self.base_db._execute(
+                cursor,
+                "UPDATE splitex_members SET email = ?, email_prefix = ?, mobile_number = ? WHERE id = ? AND group_id = ?",
+                (clean_email, email_prefix, clean_mobile, member_id, group_id),
+            )
+            self.base_db.conn.commit()
+            return True, {
+                "invite_token": inv_token,
+                "email": clean_email,
+                "email_prefix": email_prefix,
+                "mobile_number": clean_mobile,
+            }
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to save invite details: {e}"
+
+    def get_member_by_invite_prefix(self, group_id: int, email_prefix: str) -> Optional[Dict[str, Any]]:
+        clean_prefix = (email_prefix or "").strip().lower()
+        if not clean_prefix:
+            return None
+        for m in self.get_members(group_id):
+            if (m.get("email_prefix") or "").lower() == clean_prefix:
+                return m
+        return None
+
+    def link_user_to_member(self, group_id: int, user_id: int, email: str, email_prefix: Optional[str] = None) -> None:
+        clean_email = (email or "").strip().lower()
+        clean_prefix = (email_prefix or strip_email_domain(clean_email)).lower()
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            members = self.get_members(group_id)
+            target = None
+            for m in members:
+                if m.get("linked_user_id") == user_id:
+                    return
+                if (m.get("email") or "").lower() == clean_email:
+                    target = m
+                    break
+            if not target and clean_prefix:
+                for m in members:
+                    if (m.get("email_prefix") or "").lower() == clean_prefix:
+                        target = m
+                        break
+            if target:
+                self.base_db._execute(
+                    cursor,
+                    "UPDATE splitex_members SET linked_user_id = ?, email = COALESCE(email, ?), email_prefix = COALESCE(email_prefix, ?) WHERE id = ?",
+                    (user_id, clean_email, clean_prefix, target["id"]),
+                )
+                self.base_db.conn.commit()
+        except Exception as e:
+            self.base_db.conn.rollback()
+            print(f"⚠️ link_user_to_member error: {e}")
+
+    def set_member_access(self, member_id: int, group_id: int, grant: bool) -> bool:
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            val: Any = bool(grant) if self.use_postgres else (1 if grant else 0)
+            self.base_db._execute(
+                cursor,
+                "UPDATE splitex_members SET has_full_access = ? WHERE id = ? AND group_id = ?",
+                (val, member_id, group_id),
+            )
+            self.base_db.conn.commit()
+            return True
+        except Exception:
+            self.base_db.conn.rollback()
+            return False
+
+    def user_has_full_access(self, group_id: int, user_id: int, is_superadmin: bool = False) -> bool:
+        if is_superadmin:
+            return True
+        grp = self.get_group(group_id)
+        if not grp:
+            return False
+        if grp["user_id"] == user_id:
+            return True
+        for m in self.get_members(group_id):
+            if m.get("linked_user_id") == user_id and bool(m.get("has_full_access")):
+                return True
+        return False
+
+    # ==================== Password Reset ====================
+
+    def create_password_reset_token(self, email: str) -> Tuple[bool, str]:
+        clean_email = (email or "").strip().lower()
+        if not EMAIL_REGEX.match(clean_email):
+            return False, "Please enter a valid registered Email ID."
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(cursor, "SELECT id FROM splitex_users WHERE LOWER(email) = ?", (clean_email,))
+            row = cursor.fetchone()
+            if not row:
+                return False, "No SplitEx account found with this Email ID."
+            user_id = row["id"] if isinstance(row, dict) else row[0]
+            token = secrets.token_urlsafe(12)
+            expires_at = (datetime.utcnow() + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+            self.base_db._execute(
+                cursor,
+                "INSERT INTO splitex_password_resets (user_id, token, expires_at) VALUES (?, ?, ?)",
+                (user_id, token, expires_at),
+            )
+            self.base_db.conn.commit()
+            return True, token
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to generate reset token: {e}"
+
+    def reset_password_with_token(self, token: str, new_password: str) -> Tuple[bool, str]:
+        clean_tok = (token or "").strip()
+        if not clean_tok:
+            return False, "Please paste your Reset Token."
+        if len(new_password or "") < 6:
+            return False, "New password must be at least 6 characters."
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                "SELECT id, user_id, expires_at, is_used FROM splitex_password_resets WHERE token = ?",
+                (clean_tok,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return False, "Invalid reset token."
+            rec = self._row_to_dict(row, ["id", "user_id", "expires_at", "is_used"])
+            if bool(rec["is_used"]):
+                return False, "This reset token has already been used."
+            exp = rec["expires_at"]
+            exp_dt = datetime.fromisoformat(str(exp)) if not isinstance(exp, datetime) else exp
+            if exp_dt < datetime.utcnow():
+                return False, "This reset token has expired. Please generate a new one."
+
+            pw_hash = _hash_password(new_password)
+            used_val: Any = True if self.use_postgres else 1
+            self.base_db._execute(cursor, "UPDATE splitex_users SET password_hash = ? WHERE id = ?", (pw_hash, rec["user_id"]))
+            self.base_db._execute(cursor, "UPDATE splitex_password_resets SET is_used = ? WHERE id = ?", (used_val, rec["id"]))
+            self.base_db.conn.commit()
+            return True, "Password reset successfully! You can now Sign In."
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to reset password: {e}"
 
     def delete_member(self, member_id: int, group_id: int) -> Tuple[bool, str]:
         try:
