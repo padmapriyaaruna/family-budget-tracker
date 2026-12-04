@@ -22,6 +22,7 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
 - Interactive slot-filling workflow for missing fields (`amount`, `category`, `subcategory`, `payment_mode`, `payment_details`, `date`, `comment`).
 - Conversational budget insights in Telegram via `/ask <question>` or natural-language questions (powered by `ChatbotEngine`).
 - **Isolated SplitEx Module (`splitex/`):** Splitwise-style group expense splitting accessible from the landing page (`SplitEx` button) and Telegram (`/start` / `/menu` mode switcher: **Budget** vs. **SplitEx**), supporting separate `splitex_users` auth (plus SuperAdmin reuse), trip groups, participants, WhatsApp (`wa.me`) member invite links with Read-Only / Sign-In modes, Creator Grant-Access approval, on-screen Forgot Password token reset, automatic link expiry on settlement, equal/custom splits, debt simplification, and one-click settlements.
+- **Mobile App Parity (`BudgetTrackerMobile/`):** Incorporated custom subcategory entry (`AddExpenseScreen`, `EditExpenseModal`) and the full isolated **SplitEx** module (`SplitExAuthScreen`, `SplitExHomeScreen`, `SplitExGroupScreen`) backed by `/api/splitex/*` REST endpoints (excluding Telegram bot features).
 - Automatic budget allocation recalculation upon expense creation.
 - Keep-alive health endpoint (`GET /health`) for Render free-tier uptime monitoring.
 

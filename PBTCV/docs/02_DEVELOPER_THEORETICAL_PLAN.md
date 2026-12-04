@@ -23,6 +23,7 @@
    - Common **Read Only Link** (`/?splitex_invite=<token>&mode=readonly`) is available right under `Active Group: <Title>` for group-wide view-only sharing. Personalized member invite links (`/?splitex_invite=<token>&user=<email_prefix>`) are stored in `splitex_members.invite_link` (enabling one-click **Resend Link** and displaying the member's email beside their name) and open directly to **Sign In / New User**, requiring Creator approval via **Grant Add Access** (`access_level='add'`) or **Grant Full Access** (`access_level='full'`), and auto-expire (`is_settled = TRUE`) once all balances settle to ₹0.00.
    - Settlement engine (`splitex/engine.py`) computes per-member net balances (`paid - share`) and greedy minimum-transfer debt simplification (`simplify_debts`).
    - Telegram `/start` and `/menu` present `💰 Budget` and `🤝 SplitEx`; SplitEx lists incomplete trips (`len(transfers) > 0` or `0` expenses) and supports **Payment Entry** (`Date` → `Reason` → `Amount` → `Paid By` → `Equal Split` or `Custom Split` participant checkboxes) and **Settle Expenses**. Both Web and Telegram share the same two-step Equal vs. Custom Split selection.
+   - Mobile App (`BudgetTrackerMobile/`) consumes `/api/expenses/subcategories/{user_id}` and `/api/splitex/*` (`splitex/api.py`) using isolated `splitexAuthToken` / `splitexUserData` storage, exposing `SplitExAuthScreen`, `SplitExHomeScreen`, and `SplitExGroupScreen` from the green **SplitEx** button on `LoginScreen`.
 
 ---
 

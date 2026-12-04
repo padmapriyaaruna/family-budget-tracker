@@ -15,6 +15,7 @@ import threading
 import jwt
 from multi_user_database import MultiUserDB
 import telegram_service
+from splitex.api import init_splitex_router
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -1788,6 +1789,26 @@ def delete_user(
             detail=f"Failed to delete user: {str(e)}"
         )
 
+@app.get("/api/expenses/subcategories/{user_id}")
+def get_expense_subcategories(user_id: int, current_user: dict = Depends(verify_jwt_token)):
+    """Return default subcategories merged with user's custom saved subcategories."""
+    defaults = [
+        "Investment", "Food - Online", "Food - Hotel",
+        "Grocery - Online", "Grocery - Offline", "School Fee",
+        "Extra-Curricular", "Co-Curricular", "House Rent",
+        "Maintenance", "Vehicle", "Gadgets", "Others",
+    ]
+    custom = db.get_user_distinct_subcategories(user_id) or []
+    seen = set()
+    merged = []
+    for sub in defaults + list(custom):
+        cleaned = (sub or "").strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            merged.append(cleaned)
+    return {"status": "success", "data": merged}
+
+
 # ==================== Telegram Bot Endpoints ====================
 
 _telegram_webhook_lock = threading.Lock()
@@ -1867,6 +1888,10 @@ async def telegram_webhook(
         print(f"⚠️ Telegram webhook processing error: {e}")
 
     return {"ok": True}
+
+
+# Mount isolated SplitEx API router
+app.include_router(init_splitex_router(db))
 
 
 # ==================== Health Check ====================
