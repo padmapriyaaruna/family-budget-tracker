@@ -2322,6 +2322,31 @@ def show_member_expense_tracking(user_id):
 
         members_data = db.get_household_balance_sheet(household_id, user_id, is_admin)
 
+        def _build_category_df(items_list, alloc_label="Allocated Amount", spent_label="Spent Amount"):
+            rows = []
+            total_alloc = 0.0
+            total_spent = 0.0
+            for item in items_list:
+                alloc = float(item["allocated"])
+                spent = float(item["spent"])
+                bal = float(item["balance"])
+                total_alloc += alloc
+                total_spent += spent
+                rows.append({
+                    "Category": item["category"],
+                    alloc_label: f"{config.CURRENCY_SYMBOL}{alloc:,.2f}",
+                    spent_label: f"{config.CURRENCY_SYMBOL}{spent:,.2f}",
+                    "Balance": f"{config.CURRENCY_SYMBOL}{bal:,.2f}",
+                })
+            total_bal = total_alloc - total_spent
+            rows.append({
+                "Category": "Total",
+                alloc_label: f"{config.CURRENCY_SYMBOL}{total_alloc:,.2f}",
+                spent_label: f"{config.CURRENCY_SYMBOL}{total_spent:,.2f}",
+                "Balance": f"{config.CURRENCY_SYMBOL}{total_bal:,.2f}",
+            })
+            return pd.DataFrame(rows)
+
         def _render_year_balance_sheet(member_entry, key_suffix):
             years_dict = member_entry.get("years", {})
             if not years_dict:
@@ -2329,45 +2354,53 @@ def show_member_expense_tracking(user_id):
                 return
 
             year_options = list(years_dict.keys())
-            selected_year = st.selectbox(
-                "📅 Select Year",
-                options=year_options,
-                key=f"balance_sheet_year_{key_suffix}"
-            )
-            months_list = years_dict.get(selected_year, [])
-            if not months_list:
-                st.info("💡 No monthly data for this year.")
-                return
+            col_year, col_month, col_cum = st.columns([1, 1, 1.3])
+            with col_year:
+                selected_year = st.selectbox(
+                    "📅 Select Year",
+                    options=year_options,
+                    key=f"balance_sheet_year_{key_suffix}"
+                )
 
-            rows = []
-            total_alloc = 0.0
-            total_spent = 0.0
-            for item in months_list:
-                alloc = float(item["allocated"])
-                spent = float(item["spent"])
-                bal = float(item["balance"])
-                total_alloc += alloc
-                total_spent += spent
-                rows.append({
-                    "Month": calendar.month_name[int(item["month"])],
-                    "Allocations": f"{config.CURRENCY_SYMBOL}{alloc:,.2f}",
-                    "Spent": f"{config.CURRENCY_SYMBOL}{spent:,.2f}",
-                    "Balance": f"{config.CURRENCY_SYMBOL}{bal:,.2f}",
-                })
+            year_payload = years_dict.get(selected_year, {})
+            months_dict = year_payload.get("months", {})
+            cumulative_list = year_payload.get("yearly_cumulative", [])
+            month_options = sorted(months_dict.keys(), key=lambda m: int(m))
 
-            total_bal = total_alloc - total_spent
-            rows.append({
-                "Month": "Total",
-                "Allocations": f"{config.CURRENCY_SYMBOL}{total_alloc:,.2f}",
-                "Spent": f"{config.CURRENCY_SYMBOL}{total_spent:,.2f}",
-                "Balance": f"{config.CURRENCY_SYMBOL}{total_bal:,.2f}",
-            })
+            selected_month = None
+            with col_month:
+                if month_options:
+                    selected_month = st.selectbox(
+                        "🗓️ Select Month",
+                        options=month_options,
+                        format_func=lambda m: calendar.month_name[int(m)],
+                        key=f"balance_sheet_month_{key_suffix}_{selected_year}"
+                    )
+                else:
+                    st.info("No months")
 
-            st.dataframe(
-                pd.DataFrame(rows),
-                use_container_width=True,
-                hide_index=True
-            )
+            with col_cum:
+                cum_choice = st.selectbox(
+                    "📈 Yearly Cumulative Balance",
+                    options=["-- Select to View --", f"Show {selected_year} Yearly Cumulative"],
+                    key=f"balance_sheet_cum_{key_suffix}_{selected_year}"
+                )
+
+            if selected_month and selected_month in months_dict:
+                st.markdown(f"**📋 {calendar.month_name[int(selected_month)]} {selected_year} — Category Breakdown**")
+                st.dataframe(
+                    _build_category_df(months_dict[selected_month], "Allocated Amount", "Spent Amount"),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            if cum_choice != "-- Select to View --" and cumulative_list:
+                st.markdown(f"**📈 {selected_year} — Yearly Cumulative Balance (Per Category)**")
+                st.dataframe(
+                    _build_category_df(cumulative_list, "Total Allocated", "Total Spent"),
+                    use_container_width=True,
+                    hide_index=True
+                )
 
         if not members_data:
             st.info("💡 No household member data found.")

@@ -2892,7 +2892,7 @@ class MultiUserDB:
             return False
 
     def get_balance_sheet_data(self, user_id):
-        """Return year -> list of monthly {month, allocated, spent, balance} dicts for a user."""
+        """Return year -> {yearly_cumulative: [...], months: {month_str: [...]}} with category-level Allocated | Spent | Balance matching Allocations tab."""
         try:
             self._ensure_connection()
             cursor = self.conn.cursor()
@@ -2900,64 +2900,108 @@ class MultiUserDB:
             def _col(row, key, idx):
                 return row[key] if isinstance(row, dict) else row[idx]
 
-            monthly_alloc = {}
+            # 1. Allocations per (year, month, category)
+            alloc_map = {}
             self._execute(
                 cursor,
-                """SELECT year, month, COALESCE(SUM(allocated_amount), 0) AS total_alloc
+                """SELECT year, month, category, COALESCE(SUM(allocated_amount), 0) AS total_alloc
                    FROM allocations
                    WHERE user_id = ?
-                   GROUP BY year, month""",
+                   GROUP BY year, month, category""",
                 (user_id,)
             )
             for row in cursor.fetchall():
                 yr_val = _col(row, "year", 0)
                 mo_val = _col(row, "month", 1)
-                tot_val = _col(row, "total_alloc", 2)
-                if yr_val is None or mo_val is None:
+                cat_val = _col(row, "category", 2)
+                tot_val = _col(row, "total_alloc", 3)
+                if yr_val is None or mo_val is None or not cat_val:
                     continue
-                key = (int(yr_val), int(mo_val))
-                monthly_alloc[key] = monthly_alloc.get(key, 0.0) + float(tot_val or 0.0)
+                key = (int(yr_val), int(mo_val), str(cat_val))
+                alloc_map[key] = alloc_map.get(key, 0.0) + float(tot_val or 0.0)
 
-            monthly_spent = {}
+            # 2. Expenses per (year, month, category) parsed from date (matching get_all_allocations)
+            spent_map = {}
             self._execute(
                 cursor,
-                """SELECT year, month, date, amount
+                """SELECT date, year, month, category, amount
                    FROM expenses
                    WHERE user_id = ?""",
                 (user_id,)
             )
             for row in cursor.fetchall():
-                yr = _col(row, "year", 0)
-                mo = _col(row, "month", 1)
-                dt_val = _col(row, "date", 2)
-                amt = _col(row, "amount", 3)
-                if (yr is None or mo is None) and dt_val:
+                dt_val = _col(row, "date", 0)
+                yr = _col(row, "year", 1)
+                mo = _col(row, "month", 2)
+                cat_val = _col(row, "category", 3)
+                amt = _col(row, "amount", 4)
+
+                parsed_yr, parsed_mo = None, None
+                if dt_val:
                     dt_str = str(dt_val)
                     if len(dt_str) >= 7 and dt_str[4] == '-':
                         try:
-                            yr = int(dt_str[:4])
-                            mo = int(dt_str[5:7])
+                            parsed_yr = int(dt_str[:4])
+                            parsed_mo = int(dt_str[5:7])
                         except ValueError:
-                            yr, mo = None, None
-                if yr is None or mo is None:
+                            parsed_yr, parsed_mo = None, None
+                if parsed_yr is None or parsed_mo is None:
+                    if yr is not None and mo is not None:
+                        parsed_yr, parsed_mo = int(yr), int(mo)
+
+                if parsed_yr is None or parsed_mo is None or not cat_val:
                     continue
-                key = (int(yr), int(mo))
-                monthly_spent[key] = monthly_spent.get(key, 0.0) + float(amt or 0.0)
+                key = (parsed_yr, parsed_mo, str(cat_val))
+                spent_map[key] = spent_map.get(key, 0.0) + float(amt or 0.0)
 
-            all_keys = sorted(set(monthly_alloc.keys()) | set(monthly_spent.keys()))
-            years_map = {}
-            for yr, mo in all_keys:
-                alloc_val = round(monthly_alloc.get((yr, mo), 0.0), 2)
-                spent_val = round(monthly_spent.get((yr, mo), 0.0), 2)
-                bal_val = round(alloc_val - spent_val, 2)
-                years_map.setdefault(yr, []).append({
-                    "month": mo,
-                    "allocated": alloc_val,
-                    "spent": spent_val,
-                    "balance": bal_val,
-                })
+            all_keys = sorted(set(alloc_map.keys()) | set(spent_map.keys()))
+            if not all_keys:
+                return {}
 
-            return {yr: years_map[yr] for yr in sorted(years_map.keys(), reverse=True)}
+            years_set = sorted({k[0] for k in all_keys}, reverse=True)
+            result = {}
+            for yr in years_set:
+                yr_keys = [k for k in all_keys if k[0] == yr]
+                months_set = sorted({k[1] for k in yr_keys})
+                months_dict = {}
+                yearly_cat_totals = {}
+
+                for mo in months_set:
+                    mo_keys = sorted([k for k in yr_keys if k[1] == mo], key=lambda x: x[2].lower())
+                    mo_rows = []
+                    for _, _, cat in mo_keys:
+                        alloc_val = round(alloc_map.get((yr, mo, cat), 0.0), 2)
+                        spent_val = round(spent_map.get((yr, mo, cat), 0.0), 2)
+                        bal_val = round(alloc_val - spent_val, 2)
+                        mo_rows.append({
+                            "category": cat,
+                            "allocated": alloc_val,
+                            "spent": spent_val,
+                            "balance": bal_val,
+                        })
+                        if cat not in yearly_cat_totals:
+                            yearly_cat_totals[cat] = {"allocated": 0.0, "spent": 0.0}
+                        yearly_cat_totals[cat]["allocated"] += alloc_val
+                        yearly_cat_totals[cat]["spent"] += spent_val
+                    months_dict[str(mo)] = mo_rows
+
+                yearly_cumulative = []
+                for cat in sorted(yearly_cat_totals.keys(), key=lambda c: c.lower()):
+                    t_alloc = round(yearly_cat_totals[cat]["allocated"], 2)
+                    t_spent = round(yearly_cat_totals[cat]["spent"], 2)
+                    yearly_cumulative.append({
+                        "category": cat,
+                        "allocated": t_alloc,
+                        "spent": t_spent,
+                        "balance": round(t_alloc - t_spent, 2),
+                    })
+
+                result[str(yr)] = {
+                    "yearly_cumulative": yearly_cumulative,
+                    "months": months_dict,
+                }
+
+            return result
         except Exception as e:
             print(f"Error getting balance sheet data: {str(e)}")
             try:
@@ -2979,7 +3023,7 @@ class MultiUserDB:
                     "role": user_info.get("role", "member") if user_info else "member",
                     "relationship": user_info.get("relationship", "") if user_info else "",
                     "is_self": True,
-                    "years": {str(y): months for y, months in years_map.items()},
+                    "years": years_map,
                 }]
 
             members_df = self.get_household_members(household_id)
@@ -3000,7 +3044,7 @@ class MultiUserDB:
                     "role": row.get("role", "member"),
                     "relationship": row.get("relationship") or "",
                     "is_self": is_self,
-                    "years": {str(y): months for y, months in years_map.items()},
+                    "years": years_map,
                 })
 
             results.sort(key=lambda m: (0 if m["is_self"] else 1, str(m["full_name"]).lower()))

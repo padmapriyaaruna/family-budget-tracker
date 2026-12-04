@@ -153,3 +153,4 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **Spend Type Field:** `POST /api/expenses` and `PUT /api/expenses/{expense_id}` accept optional `spend_type` (`"Necessary"` or `"Unnecessary"`). `GET /api/expenses/{user_id}` and `MultiUserDB.get_all_expenses` / `get_expenses_with_ids` return `Spend_Type` / `spend_type`.
 - **Telegram Flow:** `telegram_service.py` includes `spend_type` prompt after `payment_details` and saves it via `add_telegram_expense(..., spend_type=...)`.
 - **Performance Note:** Avoid `st.cache_resource.clear()` in Streamlit mutation handlers so `get_database()` remains cached; `MultiUserDB._initialize_tables()` skips DDL/migrations on PostgreSQL once the latest schema columns/tables exist.
+- **Balance Sheet Response Shape:** `GET /api/balance-sheet/{user_id}` returns `years["YYYY"] = { yearly_cumulative: [...], months: { "1": [...] } }` where each entry contains `{ category, allocated, spent, balance }`.
