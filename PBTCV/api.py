@@ -1382,9 +1382,14 @@ def get_expenses(
     """
     expenses_result = db.get_all_expenses(user_id)
     
-    # Convert DataFrame to list of dicts if needed
+    # Convert DataFrame to list of dicts if needed (replace NaN/NaT with None for JSON safety)
     if hasattr(expenses_result, 'to_dict'):
-        expenses = expenses_result.to_dict('records') if not expenses_result.empty else []
+        import pandas as pd
+        if not expenses_result.empty:
+            clean_df = expenses_result.astype(object).where(pd.notnull(expenses_result), None)
+            expenses = clean_df.to_dict('records')
+        else:
+            expenses = []
     else:
         expenses = expenses_result if expenses_result else []
     
