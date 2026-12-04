@@ -136,6 +136,22 @@ class MultiUserDB:
     def _initialize_tables(self):
         """Create tables if they don't exist"""
         cursor = self.conn.cursor()
+
+        # Fast-path for PostgreSQL: skip 20+ DDL/migration round-trips if latest schema already exists
+        if self.use_postgres:
+            try:
+                cursor.execute("""
+                    SELECT
+                        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'expenses' AND column_name = 'spend_type') AS has_exp,
+                        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pending_expenses' AND column_name = 'spend_type') AS has_pe,
+                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'monthly_settlements') AS has_ms,
+                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'telegram_link_tokens') AS has_tlt
+                """)
+                row = cursor.fetchone()
+                if row and row['has_exp'] and row['has_pe'] and row['has_ms'] and row['has_tlt']:
+                    return
+            except Exception:
+                self.conn.rollback()
         
         # Detect if using PostgreSQL or SQLite
         id_type = "SERIAL PRIMARY KEY" if self.use_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"

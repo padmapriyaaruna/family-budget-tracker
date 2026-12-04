@@ -1182,7 +1182,7 @@ def show_admin_dashboard():
                                             if db.delete_member(member['id']):
                                                 st.success(f"Deleted {member['full_name']}")
                                                 st.session_state.pop(f'confirm_delete_{member["id"]}')
-                                                st.cache_resource.clear()
+                                                st.cache_data.clear()
                                                 st.rerun()
                                             else:
                                                 st.error("Failed to delete")
@@ -1278,12 +1278,12 @@ def show_member_expense_tracking(user_id):
             def update_budget_year():
                 st.session_state.budget_year = st.session_state.income_year_select
                 st.cache_data.clear()
-                st.cache_resource.clear()
+                st.cache_data.clear()
             
             def update_budget_month():
                 st.session_state.budget_month = st.session_state.income_month_select
                 st.cache_data.clear()
-                st.cache_resource.clear()
+                st.cache_data.clear()
             
             # Year selection
             current_year = datetime.now().year
@@ -1341,7 +1341,7 @@ def show_member_expense_tracking(user_id):
                 if submit_income and income_source and income_amount > 0:
                     if db.add_income(user_id, income_date.strftime(config.DATE_FORMAT), income_source, income_amount):
                         st.success(f"✅ Added {config.CURRENCY_SYMBOL}{income_amount:,.2f}")
-                        st.cache_resource.clear()
+                        st.cache_data.clear()
                         st.rerun()
         
         with col2:
@@ -1427,7 +1427,7 @@ def show_member_expense_tracking(user_id):
                                         else:
                                             if db.update_income(income_id, user_id, new_date.strftime(config.DATE_FORMAT), new_source, new_amount):
                                                 st.success("✅ Updated successfully!")
-                                                st.cache_resource.clear()
+                                                st.cache_data.clear()
                                                 st.rerun()
                                             else:
                                                 st.error("Failed to update")
@@ -1435,7 +1435,7 @@ def show_member_expense_tracking(user_id):
                                     if col_b.button("🗑️ Delete Entry", key=f"del_{income_id}"):
                                         if db.delete_income(income_id, user_id):
                                             st.success("✅ Deleted successfully!")
-                                            st.cache_resource.clear()
+                                            st.cache_data.clear()
                                             st.rerun()
                                         else:
                                             st.error("Failed to delete")
@@ -1521,7 +1521,7 @@ def show_member_expense_tracking(user_id):
                         
                         if db.add_allocation(user_id, alloc_category, alloc_amount, year, month):
                             st.success(f"✅ Created allocation: {alloc_category} for {period_display}")
-                            st.cache_resource.clear()
+                            st.cache_data.clear()
                             st.rerun()
                         else:
                             st.error(f"Category '{alloc_category}' already exists for {period_display}!")
@@ -1549,7 +1549,7 @@ def show_member_expense_tracking(user_id):
                             st.success(f"✅ Created allocation: {pending['category']} (over-allocated)")
                             st.session_state.show_allocation_warning = False
                             st.session_state.pending_allocation = None
-                            st.cache_resource.clear()
+                            st.cache_data.clear()
                             st.rerun()
                         else:
                             st.error(f"Category '{pending['category']}' already exists!")
@@ -1594,7 +1594,7 @@ def show_member_expense_tracking(user_id):
                                 if success:
                                     st.success(f"✅ {message}")
                                     st.session_state.show_export_allocations = False
-                                    st.cache_resource.clear()
+                                    st.cache_data.clear()
                                     st.rerun()
                                 else:
                                     st.error(f"❌ {message}")
@@ -1659,7 +1659,7 @@ def show_member_expense_tracking(user_id):
                                         month = int(selected_row['month'])
                                         if db.update_allocation(alloc_id, user_id, new_category, new_allocated, year, month):
                                             st.success("✅ Updated successfully!")
-                                            st.cache_resource.clear()
+                                            st.cache_data.clear()
                                             st.rerun()
                                         else:
                                             st.error("Failed to update")
@@ -1667,7 +1667,7 @@ def show_member_expense_tracking(user_id):
                                 if col_b.button("🗑️ Delete Allocation", key=f"del_alloc_{alloc_id}"):
                                     if db.delete_allocation_by_id(alloc_id, user_id):
                                         st.success("✅ Deleted successfully!")
-                                        st.cache_resource.clear()
+                                        st.cache_data.clear()
                                         st.rerun()
                                     else:
                                         st.error("Failed to delete")
@@ -1682,7 +1682,7 @@ def show_member_expense_tracking(user_id):
                 with st.spinner("Recalculating..."):
                     try:
                         fixed_count = db.recalculate_all_allocations()
-                        st.cache_resource.clear()
+                        st.cache_data.clear()
                         st.success(f"✅ Fixed {fixed_count} allocations!")
                         st.rerun()
                     except Exception as e:
@@ -1780,7 +1780,7 @@ def show_member_expense_tracking(user_id):
                             if db.add_expense(user_id, expense_date.strftime(config.DATE_FORMAT), 
                                             expense_category, expense_amount, expense_comment, final_subcategory, expense_payment_mode, expense_payment_details, expense_spend_type):
                                 st.success(f"✅ Added expense: {config.CURRENCY_SYMBOL}{expense_amount:,.2f}")
-                                st.cache_resource.clear()
+                                st.cache_data.clear()
                                 st.rerun()
         
         with col2:
@@ -2001,7 +2001,7 @@ def show_member_expense_tracking(user_id):
                                             if db.update_expense(expense_id, user_id, new_date.strftime(config.DATE_FORMAT), 
                                                                new_category, new_amount, old_category, old_amount, new_comment, final_new_subcategory, None, new_payment_mode, new_payment_details, new_spend_type):
                                                 st.success("✅ Updated successfully!")
-                                                st.cache_resource.clear()
+                                                st.cache_data.clear()
                                                 st.rerun()
                                             else:
                                                 st.error("Failed to update")
@@ -2009,7 +2009,7 @@ def show_member_expense_tracking(user_id):
                                     if col_b.button("🗑️ Delete Expense", key=f"del_exp_{expense_id}"):
                                         if db.delete_expense(expense_id, user_id, selected_row['category'], float(selected_row['amount'])):
                                             st.success("✅ Deleted successfully!")
-                                            st.cache_resource.clear()
+                                            st.cache_data.clear()
                                             st.rerun()
                                         else:
                                             st.error("Failed to delete")

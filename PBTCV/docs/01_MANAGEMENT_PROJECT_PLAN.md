@@ -80,3 +80,4 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
 
 - **Balance Sheet Tab Label & Fix:** Renamed tab to `₹ Balance Sheet` (with Rupee symbol) across Web & Mobile, and fixed `get_balance_sheet_data` to support `RealDictCursor` (PostgreSQL) dictionary rows.
 - **Spend Type Classification:** Added `Spend Type` (`Necessary` | `Unnecessary`) dropdown below `Payment Details` in Streamlit Add/Edit Expense forms, Mobile `AddExpenseScreen.js` / `ExpensesListScreen.js`, Backend API (`ExpenseRequest`), and Telegram Bot slot-filling (`telegram_service.py`).
+- **Startup & Cache Optimization:** Removed `st.cache_resource.clear()` eviction calls in `family_expense_tracker.py` (using `st.cache_data.clear()` instead) and added a single-query PostgreSQL schema fast-path in `MultiUserDB._initialize_tables()` so page refreshes do not repeatedly block on `Running get_database().`.
