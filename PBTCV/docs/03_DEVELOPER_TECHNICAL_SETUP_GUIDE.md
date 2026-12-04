@@ -149,3 +149,6 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `api.py` (`GET /api/balance-sheet/{user_id}`)
   - `family_expense_tracker.py` (`📊 Balance Sheet` tab)
   - `BudgetTrackerMobile/src/screens/DashboardScreen.js`, `BudgetTrackerMobile/src/screens/SavingsScreen.js`
+
+- **Spend Type Field:** `POST /api/expenses` and `PUT /api/expenses/{expense_id}` accept optional `spend_type` (`"Necessary"` or `"Unnecessary"`). `GET /api/expenses/{user_id}` and `MultiUserDB.get_all_expenses` / `get_expenses_with_ids` return `Spend_Type` / `spend_type`.
+- **Telegram Flow:** `telegram_service.py` includes `spend_type` prompt after `payment_details` and saves it via `add_telegram_expense(..., spend_type=...)`.

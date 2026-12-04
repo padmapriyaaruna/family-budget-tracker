@@ -1247,7 +1247,7 @@ def show_member_expense_tracking(user_id):
         st.session_state.active_tab = 0  # Default to Income tab
     
     # Create tab navigation using radio buttons (preserves state across reruns)
-    tab_options = ["💵 Income", "🎯 Allocations", "💸 Expenses", "📊 Review", "📊 Balance Sheet"]
+    tab_options = ["💵 Income", "🎯 Allocations", "💸 Expenses", "📊 Review", "₹ Balance Sheet"]
     selected_tab = st.radio(
         "Navigation", 
         tab_options, 
@@ -1757,6 +1757,10 @@ def show_member_expense_tracking(user_id):
                     # Payment Details text box
                     expense_payment_details = st.text_input("Payment Details", placeholder="e.g., Card ending in 1234, UPI ID, etc.")
                     
+                    # Spend Type dropdown
+                    spend_type_options = ["Necessary", "Unnecessary"]
+                    expense_spend_type = st.selectbox("Spend Type", options=spend_type_options)
+                    
                     expense_comment = st.text_area("Comment", placeholder="Brief description")
                     
                     submit_expense = st.form_submit_button("➕ Add Expense", use_container_width=True)
@@ -1774,7 +1778,7 @@ def show_member_expense_tracking(user_id):
                             st.error("⚠️ Comment is required when subcategory is 'Others'")
                         else:
                             if db.add_expense(user_id, expense_date.strftime(config.DATE_FORMAT), 
-                                            expense_category, expense_amount, expense_comment, final_subcategory, expense_payment_mode, expense_payment_details):
+                                            expense_category, expense_amount, expense_comment, final_subcategory, expense_payment_mode, expense_payment_details, expense_spend_type):
                                 st.success(f"✅ Added expense: {config.CURRENCY_SYMBOL}{expense_amount:,.2f}")
                                 st.cache_resource.clear()
                                 st.rerun()
@@ -1879,11 +1883,13 @@ def show_member_expense_tracking(user_id):
                             'comment': 'Comment'
                         }
                         
-                        # Add payment columns if they exist
+                        # Add payment and spend type columns if they exist
                         if 'payment_mode' in display_df_formatted.columns:
                             rename_dict['payment_mode'] = 'Payment Mode'
                         if 'payment_details' in display_df_formatted.columns:
                             rename_dict['payment_details'] = 'Payment Details'
+                        if 'spend_type' in display_df_formatted.columns:
+                            rename_dict['spend_type'] = 'Spend Type'
                         
                         display_df_formatted = display_df_formatted.rename(columns=rename_dict)
                         
@@ -1893,6 +1899,8 @@ def show_member_expense_tracking(user_id):
                             display_columns.append('Payment Mode')
                         if 'Payment Details' in display_df_formatted.columns:
                             display_columns.append('Payment Details')
+                        if 'Spend Type' in display_df_formatted.columns:
+                            display_columns.append('Spend Type')
                         display_columns.append('Comment')
                         
                         # Show as dataframe with horizontal scroll enabled
@@ -1963,6 +1971,12 @@ def show_member_expense_tracking(user_id):
                                     current_payment_details = selected_row.get('payment_details', None) or ""
                                     new_payment_details = st.text_input("Payment Details", value=current_payment_details, placeholder="e.g., Card ending in 1234, UPI ID, etc.", key=f"edit_exp_payment_details_{expense_id}")
                                     
+                                    # Spend Type dropdown
+                                    spend_type_options = ["Necessary", "Unnecessary"]
+                                    current_spend_type = selected_row.get('spend_type', None) or "Necessary"
+                                    spend_type_index = spend_type_options.index(current_spend_type) if current_spend_type in spend_type_options else 0
+                                    new_spend_type = st.selectbox("Spend Type", options=spend_type_options, index=spend_type_index, key=f"edit_exp_spend_type_{expense_id}")
+                                    
                                     new_comment = st.text_input("Comment", value=selected_row['comment'] if selected_row['comment'] else "", key=f"edit_exp_cmt_{expense_id}")
                                     
                                     col_a, col_b = st.columns(2)
@@ -1985,7 +1999,7 @@ def show_member_expense_tracking(user_id):
                                             old_category = selected_row['category']
                                             old_amount = float(selected_row['amount'])
                                             if db.update_expense(expense_id, user_id, new_date.strftime(config.DATE_FORMAT), 
-                                                               new_category, new_amount, old_category, old_amount, new_comment, final_new_subcategory, None, new_payment_mode, new_payment_details):
+                                                               new_category, new_amount, old_category, old_amount, new_comment, final_new_subcategory, None, new_payment_mode, new_payment_details, new_spend_type):
                                                 st.success("✅ Updated successfully!")
                                                 st.cache_resource.clear()
                                                 st.rerun()
@@ -2297,9 +2311,9 @@ def show_member_expense_tracking(user_id):
                     st.info("ℹ️ No allocation data found for selected period(s). Try different years/months or create allocations first!")
     
     # TAB 5: Balance Sheet
-    elif selected_tab == "📊 Balance Sheet":
+    elif selected_tab == "₹ Balance Sheet":
         import calendar
-        st.header("📊 Balance Sheet")
+        st.header("₹ Balance Sheet")
         st.caption("Year-wise & month-wise overview of Allocations, Spent, and Balance")
 
         current_user = st.session_state.user

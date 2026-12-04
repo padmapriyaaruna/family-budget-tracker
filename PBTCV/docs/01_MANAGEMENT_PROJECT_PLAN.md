@@ -77,3 +77,6 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
   - **Family Admin View:** Displays an expandable dropdown per household member (including Self); inside each member, a year-wise dropdown (`Select Year`) displays a month-wise table with **Month | Allocations | Spent | Balance** and a yearly **Total** row.
   - **Member View:** Displays the year-wise dropdown directly for the logged-in member's own **Allocations | Spent | Balance** breakdown.
 - **Mobile App (`BudgetTrackerMobile/`):** Updated Dashboard action label to `View Balance Sheet` and remodeled `SavingsScreen.js` to match the member-wise (for Admin) -> year-wise -> month-wise **Allocations | Spent | Balance** layout.
+
+- **Balance Sheet Tab Label & Fix:** Renamed tab to `₹ Balance Sheet` (with Rupee symbol) across Web & Mobile, and fixed `get_balance_sheet_data` to support `RealDictCursor` (PostgreSQL) dictionary rows.
+- **Spend Type Classification:** Added `Spend Type` (`Necessary` | `Unnecessary`) dropdown below `Payment Details` in Streamlit Add/Edit Expense forms, Mobile `AddExpenseScreen.js` / `ExpensesListScreen.js`, Backend API (`ExpenseRequest`), and Telegram Bot slot-filling (`telegram_service.py`).

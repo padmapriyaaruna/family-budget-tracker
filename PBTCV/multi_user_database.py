@@ -449,7 +449,7 @@ class MultiUserDB:
             self.conn.rollback()
     
     def _migrate_add_payment_columns(self):
-        """Add payment_mode and payment_details columns to expenses table if they don't exist"""
+        """Add payment_mode, payment_details, and spend_type columns to expenses table if they don't exist"""
         try:
             cursor = self.conn.cursor()
             
@@ -457,7 +457,7 @@ class MultiUserDB:
                 # PostgreSQL: Check if columns exist
                 self._execute(cursor, """
                     SELECT column_name FROM information_schema.columns 
-                    WHERE table_name = 'expenses' AND column_name IN ('payment_mode', 'payment_details')
+                    WHERE table_name = 'expenses' AND column_name IN ('payment_mode', 'payment_details', 'spend_type')
                 """)
                 existing_cols = [row['column_name'] for row in cursor.fetchall()]
                 
@@ -470,6 +470,11 @@ class MultiUserDB:
                     print("🔄 Adding payment_details column to expenses table...")
                     self._execute(cursor, 'ALTER TABLE expenses ADD COLUMN payment_details TEXT')
                     print("✅ Added payment_details column to expenses table")
+
+                if 'spend_type' not in existing_cols:
+                    print("🔄 Adding spend_type column to expenses table...")
+                    self._execute(cursor, 'ALTER TABLE expenses ADD COLUMN spend_type TEXT')
+                    print("✅ Added spend_type column to expenses table")
             else:
                 # SQLite: Check if columns exist
                 cursor.execute("PRAGMA table_info(expenses)")
@@ -484,6 +489,11 @@ class MultiUserDB:
                     print("🔄 Adding payment_details column to expenses table...")
                     cursor.execute('ALTER TABLE expenses ADD COLUMN payment_details TEXT')
                     print("✅ Added payment_details column to expenses table")
+
+                if 'spend_type' not in columns:
+                    print("🔄 Adding spend_type column to expenses table...")
+                    cursor.execute('ALTER TABLE expenses ADD COLUMN spend_type TEXT')
+                    print("✅ Added spend_type column to expenses table")
             
             self.conn.commit()
             print("✅ Payment columns migration completed successfully")
@@ -1572,7 +1582,8 @@ class MultiUserDB:
                     amount as "Amount", 
                     comment as "Comment",
                     payment_mode as "Payment_Mode",
-                    payment_details as "Payment_Details"
+                    payment_details as "Payment_Details",
+                    spend_type as "Spend_Type"
                 FROM expenses 
                 WHERE user_id = ?
                 ORDER BY date DESC
@@ -1587,7 +1598,7 @@ class MultiUserDB:
             print(f"Error fetching expenses: {str(e)}")
             import traceback
             traceback.print_exc()
-            return pd.DataFrame(columns=["id", "Date", "Category", "Subcategory", "Amount", "Comment", "Payment_Mode", "Payment_Details"])
+            return pd.DataFrame(columns=["id", "Date", "Category", "Subcategory", "Amount", "Comment", "Payment_Mode", "Payment_Details", "Spend_Type"])
     
     def get_total_expenses(self, user_id):
         """Calculate total expenses for a user"""
@@ -1622,22 +1633,22 @@ class MultiUserDB:
     def get_expenses_with_ids(self, user_id):
         """Get all expenses with IDs for editing"""
         try:
-            query = 'SELECT id, date, category, amount, subcategory, comment, payment_mode, payment_details FROM expenses WHERE user_id = ? ORDER BY date DESC'
+            query = 'SELECT id, date, category, amount, subcategory, comment, payment_mode, payment_details, spend_type FROM expenses WHERE user_id = ? ORDER BY date DESC'
             # Use engine for pandas queries if PostgreSQL
             conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
             if self.use_postgres and self.engine:
                 # For PostgreSQL, replace ? with parameter placeholder
-                query = 'SELECT id, date, category, amount, subcategory, comment, payment_mode, payment_details FROM expenses WHERE user_id = %s ORDER BY date DESC'
+                query = 'SELECT id, date, category, amount, subcategory, comment, payment_mode, payment_details, spend_type FROM expenses WHERE user_id = %s ORDER BY date DESC'
             df = pd.read_sql_query(query, conn_to_use, params=(user_id,))
             return df
         except Exception as e:
             print(f"Error fetching expenses with IDs: {str(e)}")
             import traceback
             traceback.print_exc()
-            return pd.DataFrame(columns=["id", "date", "category", "amount", "subcategory", "comment", "payment_mode", "payment_details"])
+            return pd.DataFrame(columns=["id", "date", "category", "amount", "subcategory", "comment", "payment_mode", "payment_details", "spend_type"])
 
     
-    def update_expense(self, expense_id, user_id, date, category, amount, old_category, old_amount, comment, subcategory=None, old_date=None, payment_mode=None, payment_details=None):
+    def update_expense(self, expense_id, user_id, date, category, amount, old_category, old_amount, comment, subcategory=None, old_date=None, payment_mode=None, payment_details=None, spend_type=None):
         """Update an existing expense and adjust allocations"""
         try:
             cursor = self.conn.cursor()
@@ -1697,11 +1708,10 @@ class MultiUserDB:
                     )
             
             # Update expense
-            print(f"DB: d={date} c={category} a={amount} cm={comment} s={subcategory} pm={payment_mode} pd={payment_details} eid={expense_id} uid={user_id}")
-            # SQL parameter positions: 1=date, 2=category, 3=amount, 4=comment, 5=subcategory, 6=payment_mode, 7=payment_details, 8=id, 9=user_id
+            print(f"DB: d={date} c={category} a={amount} cm={comment} s={subcategory} pm={payment_mode} pd={payment_details} st={spend_type} eid={expense_id} uid={user_id}")
             self._execute(cursor,
-                'UPDATE expenses SET date = ?, category = ?, amount = ?, comment = ?, subcategory = ?, payment_mode = ?, payment_details = ? WHERE id = ? AND user_id = ?',
-                (date, category, float(amount), comment, subcategory, payment_mode, payment_details, expense_id, user_id)
+                'UPDATE expenses SET date = ?, category = ?, amount = ?, comment = ?, subcategory = ?, payment_mode = ?, payment_details = ?, spend_type = ? WHERE id = ? AND user_id = ?',
+                (date, category, float(amount), comment, subcategory, payment_mode, payment_details, spend_type, expense_id, user_id)
             )
             
             self.conn.commit()
@@ -2036,7 +2046,7 @@ class MultiUserDB:
     
     # ==================== EXPENSE MANAGEMENT (Mobile API Support) ====================
     
-    def add_expense(self, user_id, date, category, amount, comment=None, subcategory=None, payment_mode=None, payment_details=None):
+    def add_expense(self, user_id, date, category, amount, comment=None, subcategory=None, payment_mode=None, payment_details=None, spend_type=None):
         """Add a new expense entry and sync allocation spent amount"""
         try:
             self._ensure_connection()
@@ -2044,9 +2054,9 @@ class MultiUserDB:
             year, month = parsed.year, parsed.month
             cursor = self.conn.cursor()
             self._execute(cursor, '''
-                INSERT INTO expenses (user_id, date, category, subcategory, amount, comment, year, month, payment_mode, payment_details)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (user_id, date, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details))
+                INSERT INTO expenses (user_id, date, category, subcategory, amount, comment, year, month, payment_mode, payment_details, spend_type)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (user_id, date, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details, spend_type))
             self.conn.commit()
             self.recalculate_allocation_spent(user_id, category, year, month)
             return True
@@ -2508,6 +2518,7 @@ class MultiUserDB:
                 """)
                 self._execute(cursor, "ALTER TABLE public.pending_expenses ADD COLUMN IF NOT EXISTS subcategory TEXT")
                 self._execute(cursor, "ALTER TABLE public.pending_expenses ADD COLUMN IF NOT EXISTS payment_mode TEXT")
+                self._execute(cursor, "ALTER TABLE public.pending_expenses ADD COLUMN IF NOT EXISTS spend_type TEXT")
             else:
                 cursor.execute("PRAGMA table_info(users)")
                 columns = [column[1] for column in cursor.fetchall()]
@@ -2544,6 +2555,8 @@ class MultiUserDB:
                     cursor.execute("ALTER TABLE pending_expenses ADD COLUMN subcategory TEXT")
                 if 'payment_mode' not in pe_cols:
                     cursor.execute("ALTER TABLE pending_expenses ADD COLUMN payment_mode TEXT")
+                if 'spend_type' not in pe_cols:
+                    cursor.execute("ALTER TABLE pending_expenses ADD COLUMN spend_type TEXT")
             self.conn.commit()
         except Exception as e:
             print(f"⚠️ Telegram migration error: {str(e)}")
@@ -2671,7 +2684,7 @@ class MultiUserDB:
             cursor = self.conn.cursor()
             self._execute(
                 cursor,
-                """SELECT chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field
+                """SELECT chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, spend_type, comment, awaiting_field
                    FROM pending_expenses WHERE chat_id = ?""",
                 (chat_id,)
             )
@@ -2690,8 +2703,9 @@ class MultiUserDB:
                 "subcategory": row[6],
                 "payment_mode": row[7],
                 "payment_details": row[8],
-                "comment": row[9],
-                "awaiting_field": row[10]
+                "spend_type": row[9],
+                "comment": row[10],
+                "awaiting_field": row[11]
             }
         except Exception as e:
             print(f"Error getting pending expense: {str(e)}")
@@ -2708,6 +2722,7 @@ class MultiUserDB:
         subcategory=None,
         payment_mode=None,
         payment_details=None,
+        spend_type=None,
         comment=None,
         awaiting_field=None
     ):
@@ -2719,8 +2734,8 @@ class MultiUserDB:
                 cursor,
                 """
                 INSERT INTO pending_expenses
-                    (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, spend_type, comment, awaiting_field, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(chat_id) DO UPDATE SET
                     user_id = excluded.user_id,
                     last_update_id = excluded.last_update_id,
@@ -2730,13 +2745,14 @@ class MultiUserDB:
                     subcategory = excluded.subcategory,
                     payment_mode = excluded.payment_mode,
                     payment_details = excluded.payment_details,
+                    spend_type = excluded.spend_type,
                     comment = excluded.comment,
                     awaiting_field = excluded.awaiting_field,
                     updated_at = CURRENT_TIMESTAMP
                 """ if not self.use_postgres else """
                 INSERT INTO public.pending_expenses
-                    (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                    (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, spend_type, comment, awaiting_field, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
                 ON CONFLICT (chat_id) DO UPDATE SET
                     user_id = EXCLUDED.user_id,
                     last_update_id = EXCLUDED.last_update_id,
@@ -2746,11 +2762,12 @@ class MultiUserDB:
                     subcategory = EXCLUDED.subcategory,
                     payment_mode = EXCLUDED.payment_mode,
                     payment_details = EXCLUDED.payment_details,
+                    spend_type = EXCLUDED.spend_type,
                     comment = EXCLUDED.comment,
                     awaiting_field = EXCLUDED.awaiting_field,
                     updated_at = CURRENT_TIMESTAMP
                 """,
-                (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, comment, awaiting_field)
+                (chat_id, user_id, last_update_id, amount, date, category, subcategory, payment_mode, payment_details, spend_type, comment, awaiting_field)
             )
             self.conn.commit()
             return True
@@ -2834,7 +2851,8 @@ class MultiUserDB:
         comment=None,
         payment_details=None,
         subcategory=None,
-        payment_mode=None
+        payment_mode=None,
+        spend_type=None
     ):
         """Insert a completed Telegram expense with explicit year and month"""
         try:
@@ -2845,9 +2863,9 @@ class MultiUserDB:
             cursor = self.conn.cursor()
             self._execute(
                 cursor,
-                """INSERT INTO expenses (user_id, date, category, subcategory, amount, comment, year, month, payment_mode, payment_details)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (user_id, date_str, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details)
+                """INSERT INTO expenses (user_id, date, category, subcategory, amount, comment, year, month, payment_mode, payment_details, spend_type)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (user_id, date_str, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details, spend_type)
             )
             self.conn.commit()
             self.recalculate_allocation_spent(user_id, category, year, month)
@@ -2863,20 +2881,26 @@ class MultiUserDB:
             self._ensure_connection()
             cursor = self.conn.cursor()
 
+            def _col(row, key, idx):
+                return row[key] if isinstance(row, dict) else row[idx]
+
             monthly_alloc = {}
             self._execute(
                 cursor,
-                """SELECT year, month, COALESCE(SUM(allocated_amount), 0)
+                """SELECT year, month, COALESCE(SUM(allocated_amount), 0) AS total_alloc
                    FROM allocations
                    WHERE user_id = ?
                    GROUP BY year, month""",
                 (user_id,)
             )
             for row in cursor.fetchall():
-                if row[0] is None or row[1] is None:
+                yr_val = _col(row, "year", 0)
+                mo_val = _col(row, "month", 1)
+                tot_val = _col(row, "total_alloc", 2)
+                if yr_val is None or mo_val is None:
                     continue
-                key = (int(row[0]), int(row[1]))
-                monthly_alloc[key] = monthly_alloc.get(key, 0.0) + float(row[2] or 0.0)
+                key = (int(yr_val), int(mo_val))
+                monthly_alloc[key] = monthly_alloc.get(key, 0.0) + float(tot_val or 0.0)
 
             monthly_spent = {}
             self._execute(
@@ -2887,7 +2911,10 @@ class MultiUserDB:
                 (user_id,)
             )
             for row in cursor.fetchall():
-                yr, mo, dt_val, amt = row[0], row[1], row[2], row[3]
+                yr = _col(row, "year", 0)
+                mo = _col(row, "month", 1)
+                dt_val = _col(row, "date", 2)
+                amt = _col(row, "amount", 3)
                 if (yr is None or mo is None) and dt_val:
                     dt_str = str(dt_val)
                     if len(dt_str) >= 7 and dt_str[4] == '-':
@@ -2917,6 +2944,10 @@ class MultiUserDB:
             return {yr: years_map[yr] for yr in sorted(years_map.keys(), reverse=True)}
         except Exception as e:
             print(f"Error getting balance sheet data: {str(e)}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
             return {}
 
     def get_household_balance_sheet(self, household_id, requesting_user_id, is_admin):

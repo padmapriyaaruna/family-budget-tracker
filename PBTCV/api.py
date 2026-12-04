@@ -111,6 +111,7 @@ class ExpenseRequest(BaseModel):
     comment: Optional[str] = None
     payment_mode: Optional[str] = None
     payment_details: Optional[str] = None
+    spend_type: Optional[str] = None
 
 class CopyAllocationsRequest(BaseModel):
     user_id: int
@@ -1442,7 +1443,8 @@ def add_expense(request: ExpenseRequest, current_user: dict = Depends(verify_jwt
         request.comment,
         request.subcategory,
         request.payment_mode,
-        request.payment_details
+        request.payment_details,
+        request.spend_type
     )
     
     if not success:
@@ -1500,7 +1502,8 @@ def update_expense(
         request.subcategory,
         None,  # old_date
         request.payment_mode,
-        request.payment_details
+        request.payment_details,
+        request.spend_type
     )
     print(f"API: db.update_expense returned: {success}")
     

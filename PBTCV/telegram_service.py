@@ -55,12 +55,15 @@ PAYMENT_MODE_OPTIONS = [
     "Cash",
 ]
 
+SPEND_TYPE_OPTIONS = ["Necessary", "Unnecessary"]
+
 FIELD_ORDER = [
     "amount",
     "category",
     "subcategory",
     "payment_mode",
     "payment_details",
+    "spend_type",
     "date",
     "comment",
 ]
@@ -451,6 +454,17 @@ def _prompt_next_missing_field(
         )
         return
 
+    if not draft.get("spend_type"):
+        draft["awaiting_field"] = "spend_type"
+        db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
+        buttons = [(opt, f"stype_i:{idx}") for idx, opt in enumerate(SPEND_TYPE_OPTIONS)]
+        send_message(
+            chat_id,
+            "📌 Select <b>Spend Type</b>:",
+            reply_markup=_build_inline_keyboard(buttons, columns=2),
+        )
+        return
+
     if not draft.get("date"):
         draft["awaiting_field"] = "date"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
@@ -492,6 +506,7 @@ def _prompt_next_missing_field(
     subcategory_val = str(draft["subcategory"])
     payment_mode_val = str(draft["payment_mode"])
     payment_details_val = str(draft["payment_details"])
+    spend_type_val = str(draft["spend_type"])
     final_comment = str(comment_val).strip() or None
 
     saved = db.add_telegram_expense(
@@ -503,6 +518,7 @@ def _prompt_next_missing_field(
         payment_details=payment_details_val,
         subcategory=subcategory_val,
         payment_mode=payment_mode_val,
+        spend_type=spend_type_val,
     )
     if not saved:
         send_message(chat_id, "⚠️ Failed to save the expense. Please try again or use /cancel.")
@@ -525,6 +541,7 @@ def _prompt_next_missing_field(
         f"• <b>Subcategory:</b> {html.escape(subcategory_val)}\n"
         f"• <b>Payment Mode:</b> {html.escape(payment_mode_val)}\n"
         f"• <b>Payment Details:</b> {html.escape(payment_details_val)}\n"
+        f"• <b>Spend Type:</b> {html.escape(spend_type_val)}\n"
         f"• <b>Date:</b> {html.escape(date_str)}\n"
         f"• <b>Comment:</b> {comment_display}"
     )
@@ -692,6 +709,7 @@ def process_telegram_update(
             "subcategory": pending.get("subcategory"),
             "payment_mode": pending.get("payment_mode"),
             "payment_details": pending.get("payment_details"),
+            "spend_type": pending.get("spend_type"),
             "comment": pending.get("comment"),
             "awaiting_field": awaiting,
         }
@@ -713,6 +731,15 @@ def process_telegram_update(
             draft["amount"] = float(num_match.group(1))
         elif awaiting == "payment_details":
             draft["payment_details"] = text
+        elif awaiting == "spend_type":
+            norm_st = text.strip().lower()
+            if norm_st in ("necessary", "neccesary"):
+                draft["spend_type"] = "Necessary"
+            elif norm_st in ("unnecessary", "unneccesary"):
+                draft["spend_type"] = "Unnecessary"
+            else:
+                send_message(chat_id, "⚠️ Please tap <b>Necessary</b> or <b>Unnecessary</b>.")
+                return
         elif awaiting == "date":
             normalized = _normalize_date(text)
             if not normalized:
@@ -746,6 +773,7 @@ def process_telegram_update(
         "subcategory": None,
         "payment_mode": parsed.get("payment_mode"),
         "payment_details": parsed.get("payment_details"),
+        "spend_type": None,
         "comment": parsed.get("comment"),
         "awaiting_field": None,
     }
@@ -816,6 +844,7 @@ def _handle_callback_query(
         "subcategory": pending.get("subcategory"),
         "payment_mode": pending.get("payment_mode"),
         "payment_details": pending.get("payment_details"),
+        "spend_type": pending.get("spend_type"),
         "comment": pending.get("comment"),
         "awaiting_field": pending.get("awaiting_field"),
     }
@@ -874,6 +903,13 @@ def _handle_callback_query(
             banks = db.get_user_distinct_payment_details(user_id, limit=8) or []
             if 0 <= idx < len(banks):
                 draft["payment_details"] = banks[idx]
+        except (ValueError, IndexError):
+            pass
+    elif data.startswith("stype_i:"):
+        try:
+            idx = int(data.split(":", 1)[1])
+            if 0 <= idx < len(SPEND_TYPE_OPTIONS):
+                draft["spend_type"] = SPEND_TYPE_OPTIONS[idx]
         except (ValueError, IndexError):
             pass
     elif data == "date:today":

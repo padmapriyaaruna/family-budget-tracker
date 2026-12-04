@@ -121,3 +121,6 @@ Fields are validated and prompted in deterministic order:
   - `get_household_balance_sheet(household_id, requesting_user_id, is_admin)` returns all active household members (ordered with Self first) when `is_admin=True`, or only the requesting user when `is_admin=False`.
 - **Backend API (`api.py`):**
   - `GET /api/balance-sheet/{user_id}` (JWT protected, enforces `current_user["user_id"] == user_id`) returns `{"status": "success", "data": {"is_admin": bool, "members": [...]}}`.
+
+- **`spend_type` Column & Slot-Filling:** Added `spend_type TEXT` to `expenses` and `pending_expenses` (auto-migrated for SQLite & PostgreSQL). `telegram_service.py` `FIELD_ORDER` now prompts `spend_type` (`Necessary` | `Unnecessary` inline buttons `stype_i:0` / `stype_i:1`) immediately after `payment_details`.
+- **PostgreSQL `RealDictCursor` Compatibility:** `get_balance_sheet_data()` reads columns by name (`year`, `month`, `total_alloc`, `date`, `amount`) with tuple fallback so PostgreSQL `RealDictRow` never raises `KeyError: 0`.
