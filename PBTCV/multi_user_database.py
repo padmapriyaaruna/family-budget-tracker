@@ -2856,3 +2856,108 @@ class MultiUserDB:
             print(f"Error adding telegram expense: {str(e)}")
             self.conn.rollback()
             return False
+
+    def get_balance_sheet_data(self, user_id):
+        """Return year -> list of monthly {month, allocated, spent, balance} dicts for a user."""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+
+            monthly_alloc = {}
+            self._execute(
+                cursor,
+                """SELECT year, month, COALESCE(SUM(allocated_amount), 0)
+                   FROM allocations
+                   WHERE user_id = ?
+                   GROUP BY year, month""",
+                (user_id,)
+            )
+            for row in cursor.fetchall():
+                if row[0] is None or row[1] is None:
+                    continue
+                key = (int(row[0]), int(row[1]))
+                monthly_alloc[key] = monthly_alloc.get(key, 0.0) + float(row[2] or 0.0)
+
+            monthly_spent = {}
+            self._execute(
+                cursor,
+                """SELECT year, month, date, amount
+                   FROM expenses
+                   WHERE user_id = ?""",
+                (user_id,)
+            )
+            for row in cursor.fetchall():
+                yr, mo, dt_val, amt = row[0], row[1], row[2], row[3]
+                if (yr is None or mo is None) and dt_val:
+                    dt_str = str(dt_val)
+                    if len(dt_str) >= 7 and dt_str[4] == '-':
+                        try:
+                            yr = int(dt_str[:4])
+                            mo = int(dt_str[5:7])
+                        except ValueError:
+                            yr, mo = None, None
+                if yr is None or mo is None:
+                    continue
+                key = (int(yr), int(mo))
+                monthly_spent[key] = monthly_spent.get(key, 0.0) + float(amt or 0.0)
+
+            all_keys = sorted(set(monthly_alloc.keys()) | set(monthly_spent.keys()))
+            years_map = {}
+            for yr, mo in all_keys:
+                alloc_val = round(monthly_alloc.get((yr, mo), 0.0), 2)
+                spent_val = round(monthly_spent.get((yr, mo), 0.0), 2)
+                bal_val = round(alloc_val - spent_val, 2)
+                years_map.setdefault(yr, []).append({
+                    "month": mo,
+                    "allocated": alloc_val,
+                    "spent": spent_val,
+                    "balance": bal_val,
+                })
+
+            return {yr: years_map[yr] for yr in sorted(years_map.keys(), reverse=True)}
+        except Exception as e:
+            print(f"Error getting balance sheet data: {str(e)}")
+            return {}
+
+    def get_household_balance_sheet(self, household_id, requesting_user_id, is_admin):
+        """Return member-wise balance sheet list. Admins see all household members; members see only self."""
+        try:
+            if not is_admin:
+                user_info = self.get_user_by_id(requesting_user_id)
+                full_name = (user_info.get("full_name") if user_info else None) or "Self"
+                years_map = self.get_balance_sheet_data(requesting_user_id)
+                return [{
+                    "user_id": int(requesting_user_id),
+                    "full_name": full_name,
+                    "role": user_info.get("role", "member") if user_info else "member",
+                    "relationship": user_info.get("relationship", "") if user_info else "",
+                    "is_self": True,
+                    "years": {str(y): months for y, months in years_map.items()},
+                }]
+
+            members_df = self.get_household_members(household_id)
+            if members_df.empty:
+                return []
+
+            results = []
+            for _, row in members_df.iterrows():
+                mid = int(row["id"])
+                is_self = (mid == int(requesting_user_id))
+                is_active = bool(row.get("is_active", True))
+                if not is_active and not is_self:
+                    continue
+                years_map = self.get_balance_sheet_data(mid)
+                results.append({
+                    "user_id": mid,
+                    "full_name": row.get("full_name") or row.get("email") or f"Member {mid}",
+                    "role": row.get("role", "member"),
+                    "relationship": row.get("relationship") or "",
+                    "is_self": is_self,
+                    "years": {str(y): months for y, months in years_map.items()},
+                })
+
+            results.sort(key=lambda m: (0 if m["is_self"] else 1, str(m["full_name"]).lower()))
+            return results
+        except Exception as e:
+            print(f"Error getting household balance sheet: {str(e)}")
+            return []

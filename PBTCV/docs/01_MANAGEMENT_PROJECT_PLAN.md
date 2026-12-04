@@ -68,3 +68,12 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
 - Users can link and unlink Telegram from `https://family-budget-tracker.onrender.com` without manual DB edits.
 - Expenses logged in Telegram appear immediately in the web app with all 7 user-facing columns populated and allocations updated.
 - Duplicate Telegram webhook retries never create duplicate database rows.
+
+
+---
+
+### 1.8 Balance Sheet Remodel (Savings Tab Update)
+- **Web App (`family_expense_tracker.py`):** Replaced the `💰 Savings` tab with `📊 Balance Sheet`.
+  - **Family Admin View:** Displays an expandable dropdown per household member (including Self); inside each member, a year-wise dropdown (`Select Year`) displays a month-wise table with **Month | Allocations | Spent | Balance** and a yearly **Total** row.
+  - **Member View:** Displays the year-wise dropdown directly for the logged-in member's own **Allocations | Spent | Balance** breakdown.
+- **Mobile App (`BudgetTrackerMobile/`):** Updated Dashboard action label to `View Balance Sheet` and remodeled `SavingsScreen.js` to match the member-wise (for Admin) -> year-wise -> month-wise **Allocations | Spent | Balance** layout.

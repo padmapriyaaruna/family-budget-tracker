@@ -1661,6 +1661,52 @@ def get_monthly_liquidity(
             detail=f"Failed to fetch monthly liquidity: {str(e)}"
         )
 
+
+@app.get("/api/balance-sheet/{user_id}")
+def get_balance_sheet(
+    user_id: int,
+    current_user: dict = Depends(verify_jwt_token)
+):
+    """
+    Get Balance Sheet data (member-wise for family admin, personal for member):
+    year-wise -> month-wise Allocations | Spent | Balance.
+    """
+    try:
+        user = db.get_user_by_id(user_id)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+
+        if int(current_user["user_id"]) != int(user_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to view another user's balance sheet"
+            )
+
+        is_admin = user['role'] == 'admin'
+        household_id = user['household_id']
+        members_data = db.get_household_balance_sheet(household_id, user_id, is_admin)
+
+        return {
+            "status": "success",
+            "data": {
+                "is_admin": is_admin,
+                "members": members_data
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"ERROR in get_balance_sheet: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch balance sheet: {str(e)}"
+        )
+
 # ==================== Household Member Endpoints ====================
 
 @app.post("/api/households/{household_id}/members")

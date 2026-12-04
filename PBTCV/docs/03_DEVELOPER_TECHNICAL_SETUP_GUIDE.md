@@ -138,3 +138,14 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **`Could not authenticate with API` in Streamlit:** Confirm `family-budget-api-seyi` is awake (`/health` returns `{"status": "ok"}`) and `_fetch_api_token()` reads `data["data"]["token"]` from `/api/auth/login`.
 - **`t.me` link unreachable in browser:** ISP/network block on `t.me`; open Telegram directly, search `@bdgttrac_bot`, and send the `/start <token>` command shown in the Streamlit UI.
 - **Bot stuck mid-expense or wrong choice selected:** Tap **⬅️ Back** to change the previous field, tap **❌ Cancel** (or send `/cancel`, `/reset`, `cancel`, or `reset`) in Telegram to clear `pending_expenses` and start fresh.
+
+
+---
+
+### 3.9 Balance Sheet Endpoint & Mobile Screen Reference
+- **Endpoint:** `GET /api/balance-sheet/{user_id}` (requires `Authorization: Bearer <jwt_token>`). Returns `{ status, data: { is_admin, members: [{ user_id, full_name, role, relationship, is_self, years: { "YYYY": [{ month, allocated, spent, balance }] } }] } }`.
+- **Files Updated:**
+  - `multi_user_database.py` (`get_balance_sheet_data`, `get_household_balance_sheet`)
+  - `api.py` (`GET /api/balance-sheet/{user_id}`)
+  - `family_expense_tracker.py` (`📊 Balance Sheet` tab)
+  - `BudgetTrackerMobile/src/screens/DashboardScreen.js`, `BudgetTrackerMobile/src/screens/SavingsScreen.js`

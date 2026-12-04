@@ -1247,7 +1247,7 @@ def show_member_expense_tracking(user_id):
         st.session_state.active_tab = 0  # Default to Income tab
     
     # Create tab navigation using radio buttons (preserves state across reruns)
-    tab_options = ["💵 Income", "🎯 Allocations", "💸 Expenses", "📊 Review", "💰 Savings"]
+    tab_options = ["💵 Income", "🎯 Allocations", "💸 Expenses", "📊 Review", "📊 Balance Sheet"]
     selected_tab = st.radio(
         "Navigation", 
         tab_options, 
@@ -2296,128 +2296,79 @@ def show_member_expense_tracking(user_id):
                 else:
                     st.info("ℹ️ No allocation data found for selected period(s). Try different years/months or create allocations first!")
     
-    # TAB 5: Savings
-    elif selected_tab == "💰 Savings":
-        st.header("💰 Savings Tracker")
-        st.caption("Track your household's liquid funds (Income - Allocations)")
-        
-        st.subheader("📊 Savings History - Liquidity by Year")
-        
-        # Get user info from session state (same as other tabs)
+    # TAB 5: Balance Sheet
+    elif selected_tab == "📊 Balance Sheet":
+        import calendar
+        st.header("📊 Balance Sheet")
+        st.caption("Year-wise & month-wise overview of Allocations, Spent, and Balance")
+
         current_user = st.session_state.user
-        is_admin = current_user['role'] == 'admin'  # Role is 'admin' not 'family_admin'
+        is_admin = current_user['role'] == 'admin'
         household_id = current_user['household_id']
 
-        
-        # Get all years with data
-        years = db.get_savings_years(user_id, is_admin, household_id)
+        members_data = db.get_household_balance_sheet(household_id, user_id, is_admin)
 
-        
-        if not years:
-            st.info("💡 No income/allocation data found. Add income in the Income tab to see liquidity here!")
+        def _render_year_balance_sheet(member_entry, key_suffix):
+            years_dict = member_entry.get("years", {})
+            if not years_dict:
+                st.info("💡 No allocation or expense data found.")
+                return
+
+            year_options = list(years_dict.keys())
+            selected_year = st.selectbox(
+                "📅 Select Year",
+                options=year_options,
+                key=f"balance_sheet_year_{key_suffix}"
+            )
+            months_list = years_dict.get(selected_year, [])
+            if not months_list:
+                st.info("💡 No monthly data for this year.")
+                return
+
+            rows = []
+            total_alloc = 0.0
+            total_spent = 0.0
+            for item in months_list:
+                alloc = float(item["allocated"])
+                spent = float(item["spent"])
+                bal = float(item["balance"])
+                total_alloc += alloc
+                total_spent += spent
+                rows.append({
+                    "Month": calendar.month_name[int(item["month"])],
+                    "Allocations": f"{config.CURRENCY_SYMBOL}{alloc:,.2f}",
+                    "Spent": f"{config.CURRENCY_SYMBOL}{spent:,.2f}",
+                    "Balance": f"{config.CURRENCY_SYMBOL}{bal:,.2f}",
+                })
+
+            total_bal = total_alloc - total_spent
+            rows.append({
+                "Month": "Total",
+                "Allocations": f"{config.CURRENCY_SYMBOL}{total_alloc:,.2f}",
+                "Spent": f"{config.CURRENCY_SYMBOL}{total_spent:,.2f}",
+                "Balance": f"{config.CURRENCY_SYMBOL}{total_bal:,.2f}",
+            })
+
+            st.dataframe(
+                pd.DataFrame(rows),
+                use_container_width=True,
+                hide_index=True
+            )
+
+        if not members_data:
+            st.info("💡 No household member data found.")
+        elif is_admin:
+            st.subheader("👨‍👩‍👧‍👦 Family Member-Wise Balance Sheet")
+            for member in members_data:
+                role_tag = "Self" if member["is_self"] else (member.get("relationship") or "Member")
+                member_label = f"👤 **{member['full_name']}** ({role_tag})"
+                with st.expander(member_label, expanded=member["is_self"]):
+                    _render_year_balance_sheet(member, f"member_{member['user_id']}")
         else:
-            st.caption(f"**Liquidity** = Income - Total Allocations for each month")
+            _render_year_balance_sheet(members_data[0], f"self_{user_id}")
 
-            
-            # Display year-wise expandable sections
-            for year in years:
-                
-                # Get monthly liquidity data for this year
-                try:
-                    liquidity_df = db.get_monthly_liquidity_by_member_simple(household_id, year, is_admin, user_id)
-
-                except Exception as e:
-                    st.error(f"Error getting liquidity for {year}: {str(e)}")
-                    continue
-                
-                if liquidity_df.empty:
-                    continue
-                
-                # Calculate year total for family
-                year_total = liquidity_df['liquidity'].sum()
-                
-                # Create expandable section
-                # For admin: show Family Total, for member: show My Personal Liquidity
-                expander_label = f"📅 **{year}** - Family Total Liquidity: {config.CURRENCY_SYMBOL}{year_total:,.2f}" if is_admin else f"👤 **My Personal Liquidity - {year}**: {config.CURRENCY_SYMBOL}{year_total:,.2f}"
-                
-                with st.expander(expander_label, expanded=False):
-                    if is_admin:
-                        # For admin: Pivot to show members as columns
-                        # Create pivot table: Month x Members
-                        pivot_df = liquidity_df.pivot(
-                            index='month',
-                            columns='member',
-                            values='liquidity'
-                        ).fillna(0)
-                        
-                        # Add Total column (sum across all members)
-                        pivot_df['Total'] = pivot_df.sum(axis=1)
-                        
-                        # Format month names
-                        import calendar
-                        pivot_df.index = pivot_df.index.map(lambda x: calendar.month_name[x])
-                        pivot_df.index.name = 'Month'
-                        
-                        # Format currency
-                        styled_df = pivot_df.copy()
-                        for col in styled_df.columns:
-                            styled_df[col] = styled_df[col].apply(lambda x: f"{config.CURRENCY_SYMBOL}{x:,.2f}")
-                        
-                        st.dataframe(styled_df, use_container_width=True)
-                    else:
-                        # For member: Show only Month and Liquidity
-                        try:
-                            display_df = liquidity_df.copy()
-                            
-                            # Convert month (handle both int and float)
-                            import calendar
-                            display_df['Month'] = display_df['month'].apply(lambda x: calendar.month_name[int(float(x))])
-                            
-                            # Format liquidity
-                            display_df['Liquidity'] = display_df['liquidity'].apply(lambda x: f"{config.CURRENCY_SYMBOL}{float(x):,.2f}")
-                            
-                            # Display only Month and Liquidity
-                            st.dataframe(
-                                display_df[['Month', 'Liquidity']],
-                                use_container_width=True,
-                                hide_index=True
-                            )
-                        except Exception as e:
-                            st.error(f"Error displaying member liquidity: {str(e)}")
-                            import traceback
-                            st.code(traceback.format_exc())
-                
-                # Add personal liquidity section for admin (outside expander)
-                if is_admin:
-                    st.divider()
-                    
-                    # Get admin's personal liquidity
-                    admin_liquidity_df = db.get_monthly_liquidity_by_member_simple(household_id, year, False, user_id)
-                    
-                    if not admin_liquidity_df.empty:
-                        # Calculate personal total
-                        personal_total = admin_liquidity_df['liquidity'].sum()
-                        
-                        # Create expander for personal liquidity
-                        with st.expander(f"👤 **My Personal Liquidity - {year}**: {config.CURRENCY_SYMBOL}{personal_total:,.2f}", expanded=False):
-                            display_df = admin_liquidity_df.copy()
-                            
-                            # Convert month and format liquidity
-                            import calendar
-                            display_df['Month'] = display_df['month'].apply(lambda x: calendar.month_name[int(float(x))])
-                            display_df['Liquidity'] = display_df['liquidity'].apply(lambda x: f"{config.CURRENCY_SYMBOL}{float(x):,.2f}")
-                            
-                            # Display only Month and Liquidity
-                            st.dataframe(
-                                display_df[['Month', 'Liquidity']],
-                                use_container_width=True,
-                                hide_index=True
-                            )
-                    else:
-                        st.info("💡 No personal liquidity data for this year")
-            
-            st.divider()
-            st.caption("💡 **Tip:** Liquidity shows unallocated funds. Positive values mean you have extra money, negative means you over-allocated!")
+        st.divider()
+        st.caption("💡 **Tip:** Balance = Allocations − Spent for each month.")
 
 
 

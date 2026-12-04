@@ -111,3 +111,13 @@ Fields are validated and prompted in deterministic order:
 - **User Authorization:** Every non-command message/callback verifies `chat_id` exists in `public.users`. Unlinked users are directed to `https://family-budget-tracker.onrender.com`.
 - **Thread Safety:** `MultiUserDB` holds a single `psycopg2` connection (`self.conn`); `api.py` serializes webhook updates with `threading.Lock()` (`_telegram_webhook_lock`) to prevent concurrent cursor corruption.
 - **SQLAlchemy Driver Normalization:** `_normalize_pg_urls()` ensures `create_engine()` always uses `postgresql+psycopg2://` while `psycopg2.connect()` receives `postgresql://`.
+
+
+---
+
+### 2.6 Balance Sheet Data Flow (`get_balance_sheet_data` / `get_household_balance_sheet`)
+- **Database (`multi_user_database.py`):**
+  - `get_balance_sheet_data(user_id)` aggregates `SUM(allocated_amount)` from `allocations` grouped by `(year, month)` and `SUM(amount)` from `expenses` grouped by `(year, month)` (falling back to `date` `YYYY-MM` if `year`/`month` is null), computing `balance = allocated - spent` for each month across all active years (sorted descending by year, ascending by month).
+  - `get_household_balance_sheet(household_id, requesting_user_id, is_admin)` returns all active household members (ordered with Self first) when `is_admin=True`, or only the requesting user when `is_admin=False`.
+- **Backend API (`api.py`):**
+  - `GET /api/balance-sheet/{user_id}` (JWT protected, enforces `current_user["user_id"] == user_id`) returns `{"status": "success", "data": {"is_admin": bool, "members": [...]}}`.
