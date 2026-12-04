@@ -4,6 +4,7 @@
 ### 2.1 System Components & Responsibilities
 1. **Database Layer (`multi_user_database.py` + `migrations/telegram_integration.sql`)**
    - Manages PostgreSQL (`psycopg2` + SQLAlchemy `NullPool`) and SQLite (local dev/testing).
+   - Computes period-scoped allocation spent amounts (`recalculate_allocation_spent`, `recalculate_all_allocations`, and live `get_all_allocations`) filtered by `(user_id, category, year, month)`.
    - Auto-migrates schema idempotently on startup (`_migrate_telegram_tables()`).
    - Persists short-lived link tokens and multi-turn conversation drafts (`pending_expenses`).
 2. **Bot & AI Service (`telegram_service.py`)**

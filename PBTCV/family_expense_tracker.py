@@ -1681,32 +1681,10 @@ def show_member_expense_tracking(user_id):
             if st.button("🔧 Fix Allocation Spent Amounts", help="Recalculate spent values from actual expenses"):
                 with st.spinner("Recalculating..."):
                     try:
-                        cursor = db.conn.cursor()
-                        db._execute(cursor, 'SELECT id, user_id, category, allocated_amount FROM allocations')
-                        allocations = cursor.fetchall()
-                        
-                        fixed_count = 0
-                        for alloc in allocations:
-                            user_id_alloc = alloc['user_id']
-                            category = alloc['category']
-                            allocated_amount = float(alloc['allocated_amount'])
-                            
-                            db._execute(cursor, 
-                                'SELECT SUM(amount) as total_spent FROM expenses WHERE user_id = ? AND category = ?',
-                                (user_id_alloc, category)
-                            )
-                            result = cursor.fetchone()
-                            total_spent = float(result['total_spent']) if result and result['total_spent'] else 0.0
-                            
-                            new_balance = allocated_amount - total_spent
-                            db._execute(cursor,
-                                'UPDATE allocations SET spent_amount = ?, balance = ? WHERE id = ?',
-                                (total_spent, new_balance, alloc['id'])
-                            )
-                            fixed_count += 1
-                        
-                        db.conn.commit()
-                        st.success(f"✅ Fixed {fixed_count} allocations! Refresh the page to see updated values.")
+                        fixed_count = db.recalculate_all_allocations()
+                        st.cache_resource.clear()
+                        st.success(f"✅ Fixed {fixed_count} allocations!")
+                        st.rerun()
                     except Exception as e:
                         st.error(f"❌ Error: {str(e)}")
                         db.conn.rollback()

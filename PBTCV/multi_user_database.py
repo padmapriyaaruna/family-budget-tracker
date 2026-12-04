@@ -1216,32 +1216,44 @@ class MultiUserDB:
             return False
     
     def get_all_allocations(self, user_id, year=None, month=None):
-        """Get all allocations for a user, optionally filtered by period"""
+        """Get all allocations for a user with live spent amounts computed from expenses for each period"""
         try:
             if year and month:
                 query = '''
                     SELECT 
-                        id,
-                        category as "Category", 
-                        allocated_amount as "Allocated Amount", 
-                        spent_amount as "Spent Amount", 
-                        balance as "Balance" 
-                    FROM allocations 
-                    WHERE user_id = ? AND year = ? AND month = ?
-                    ORDER BY category
+                        a.id,
+                        a.category as "Category", 
+                        a.allocated_amount as "Allocated Amount", 
+                        COALESCE(SUM(e.amount), 0) as "Spent Amount", 
+                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance" 
+                    FROM allocations a
+                    LEFT JOIN expenses e
+                        ON e.user_id = a.user_id
+                        AND e.category = a.category
+                        AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
+                        AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
+                    WHERE a.user_id = ? AND a.year = ? AND a.month = ?
+                    GROUP BY a.id, a.category, a.allocated_amount
+                    ORDER BY a.category
                 '''
                 params = (user_id, year, month)
             else:
                 query = '''
                     SELECT 
-                        id,
-                        category as "Category", 
-                        allocated_amount as "Allocated Amount", 
-                        spent_amount as "Spent Amount", 
-                        balance as "Balance" 
-                    FROM allocations 
-                    WHERE user_id = ?
-                    ORDER BY category
+                        a.id,
+                        a.category as "Category", 
+                        a.allocated_amount as "Allocated Amount", 
+                        COALESCE(SUM(e.amount), 0) as "Spent Amount", 
+                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance" 
+                    FROM allocations a
+                    LEFT JOIN expenses e
+                        ON e.user_id = a.user_id
+                        AND e.category = a.category
+                        AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
+                        AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
+                    WHERE a.user_id = ?
+                    GROUP BY a.id, a.category, a.allocated_amount
+                    ORDER BY a.category
                 '''
                 params = (user_id,)
             
@@ -1256,6 +1268,78 @@ class MultiUserDB:
             import traceback
             traceback.print_exc()
             return pd.DataFrame(columns=["Category", "Allocated Amount", "Spent Amount", "Balance"])
+
+    def recalculate_allocation_spent(self, user_id, category, year, month):
+        """Recalculate spent_amount and balance for a single (user_id, category, year, month) from expenses"""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                'SELECT id, allocated_amount FROM allocations WHERE user_id = ? AND category = ? AND year = ? AND month = ?',
+                (user_id, category, year, month)
+            )
+            alloc = cursor.fetchone()
+            if not alloc:
+                return True
+            self._execute(
+                cursor,
+                '''SELECT COALESCE(SUM(amount), 0) as total_spent
+                   FROM expenses
+                   WHERE user_id = ? AND category = ?
+                     AND CAST(SUBSTR(date, 1, 4) AS INTEGER) = ?
+                     AND CAST(SUBSTR(date, 6, 2) AS INTEGER) = ?''',
+                (user_id, category, year, month)
+            )
+            res = cursor.fetchone()
+            total_spent = float(res['total_spent'] if isinstance(res, dict) else res[0]) if res else 0.0
+            allocated = float(alloc['allocated_amount'] if isinstance(alloc, dict) else alloc[1])
+            alloc_id = alloc['id'] if isinstance(alloc, dict) else alloc[0]
+            self._execute(
+                cursor,
+                'UPDATE allocations SET spent_amount = ?, balance = ? WHERE id = ?',
+                (total_spent, allocated - total_spent, alloc_id)
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error recalculating allocation spent: {e}")
+            self.conn.rollback()
+            return False
+
+    def recalculate_all_allocations(self):
+        """Recalculate spent_amount and balance for all allocations scoped by (user_id, category, year, month)"""
+        self._ensure_connection()
+        cursor = self.conn.cursor()
+        self._execute(cursor, 'SELECT id, user_id, category, year, month, allocated_amount FROM allocations')
+        allocations = cursor.fetchall()
+        fixed_count = 0
+        for alloc in allocations:
+            aid = alloc['id'] if isinstance(alloc, dict) else alloc[0]
+            uid = alloc['user_id'] if isinstance(alloc, dict) else alloc[1]
+            cat = alloc['category'] if isinstance(alloc, dict) else alloc[2]
+            yr = alloc['year'] if isinstance(alloc, dict) else alloc[3]
+            mo = alloc['month'] if isinstance(alloc, dict) else alloc[4]
+            allocated = float(alloc['allocated_amount'] if isinstance(alloc, dict) else alloc[5])
+            self._execute(
+                cursor,
+                '''SELECT COALESCE(SUM(amount), 0) as total_spent
+                   FROM expenses
+                   WHERE user_id = ? AND category = ?
+                     AND CAST(SUBSTR(date, 1, 4) AS INTEGER) = ?
+                     AND CAST(SUBSTR(date, 6, 2) AS INTEGER) = ?''',
+                (uid, cat, yr, mo)
+            )
+            res = cursor.fetchone()
+            total_spent = float(res['total_spent'] if isinstance(res, dict) else res[0]) if res else 0.0
+            self._execute(
+                cursor,
+                'UPDATE allocations SET spent_amount = ?, balance = ? WHERE id = ?',
+                (total_spent, allocated - total_spent, aid)
+            )
+            fixed_count += 1
+        self.conn.commit()
+        return fixed_count
     
     def get_categories(self, user_id, year=None, month=None):
         """Get list of all allocation categories for a user, optionally filtered by period"""
@@ -1953,14 +2037,18 @@ class MultiUserDB:
     # ==================== EXPENSE MANAGEMENT (Mobile API Support) ====================
     
     def add_expense(self, user_id, date, category, amount, comment=None, subcategory=None, payment_mode=None, payment_details=None):
-        """Add a new expense entry"""
+        """Add a new expense entry and sync allocation spent amount"""
         try:
+            self._ensure_connection()
+            parsed = datetime.strptime(str(date), "%Y-%m-%d")
+            year, month = parsed.year, parsed.month
             cursor = self.conn.cursor()
             self._execute(cursor, '''
-                INSERT INTO expenses (user_id, date, category, subcategory, amount, comment, payment_mode, payment_details)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (user_id, date, category, subcategory, amount, comment, payment_mode, payment_details))
+                INSERT INTO expenses (user_id, date, category, subcategory, amount, comment, year, month, payment_mode, payment_details)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (user_id, date, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details))
             self.conn.commit()
+            self.recalculate_allocation_spent(user_id, category, year, month)
             return True
         except Exception as e:
             print(f"Error adding expense: {str(e)}")
@@ -2762,6 +2850,7 @@ class MultiUserDB:
                 (user_id, date_str, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details)
             )
             self.conn.commit()
+            self.recalculate_allocation_spent(user_id, category, year, month)
             return True
         except Exception as e:
             print(f"Error adding telegram expense: {str(e)}")
