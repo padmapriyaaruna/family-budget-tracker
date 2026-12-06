@@ -1333,6 +1333,40 @@ class MultiUserDB:
             self.conn.rollback()
             return False
 
+    def get_category_allocation_balance(self, user_id, category, year, month):
+        """Return remaining balance (allocated - live spent) for (user_id, category, year, month), or None if no allocation exists."""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                'SELECT allocated_amount FROM allocations WHERE user_id = ? AND category = ? AND year = ? AND month = ?',
+                (user_id, category, int(year), int(month))
+            )
+            alloc = cursor.fetchone()
+            if not alloc:
+                return None
+            allocated = float(alloc['allocated_amount'] if isinstance(alloc, dict) else alloc[0])
+            self._execute(
+                cursor,
+                '''SELECT COALESCE(SUM(amount), 0) AS total_spent
+                   FROM expenses
+                   WHERE user_id = ? AND category = ?
+                     AND CAST(SUBSTR(date, 1, 4) AS INTEGER) = ?
+                     AND CAST(SUBSTR(date, 6, 2) AS INTEGER) = ?''',
+                (user_id, category, int(year), int(month))
+            )
+            res = cursor.fetchone()
+            total_spent = float(res['total_spent'] if isinstance(res, dict) else res[0]) if res else 0.0
+            return round(allocated - total_spent, 2)
+        except Exception as e:
+            print(f"Error getting category allocation balance: {e}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            return None
+
     def recalculate_all_allocations(self):
         """Recalculate spent_amount and balance for all allocations scoped by (user_id, category, year, month)"""
         self._ensure_connection()

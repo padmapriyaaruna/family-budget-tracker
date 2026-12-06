@@ -531,9 +531,26 @@ def _prompt_next_missing_field(
         except Exception as e:
             print(f"⚠️ Allocation recalculation warning: {e}")
 
+    remaining_balance = None
+    try:
+        dt = datetime.strptime(date_str, "%Y-%m-%d")
+        if hasattr(db, "get_category_allocation_balance"):
+            remaining_balance = db.get_category_allocation_balance(user_id, category_val, dt.year, dt.month)
+    except Exception as e:
+        print(f"⚠️ Remaining balance lookup warning: {e}")
+
     db.delete_pending_expense(chat_id)
 
     comment_display = html.escape(final_comment) if final_comment else "—"
+    balance_line = ""
+    if remaining_balance is not None:
+        bal_str = (
+            f"-₹{abs(remaining_balance):,.2f}"
+            if remaining_balance < 0
+            else f"₹{remaining_balance:,.2f}"
+        )
+        balance_line = f"\n• <b>Remaining Balance ({html.escape(category_val)}):</b> {bal_str}"
+
     summary = (
         "✅ <b>Expense Saved!</b>\n\n"
         f"• <b>Amount:</b> ₹{amount_val:,.2f}\n"
@@ -544,6 +561,7 @@ def _prompt_next_missing_field(
         f"• <b>Spend Type:</b> {html.escape(spend_type_val)}\n"
         f"• <b>Date:</b> {html.escape(date_str)}\n"
         f"• <b>Comment:</b> {comment_display}"
+        f"{balance_line}"
     )
     send_message(chat_id, summary)
 
