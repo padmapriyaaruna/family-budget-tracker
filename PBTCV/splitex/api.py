@@ -123,6 +123,19 @@ class SplitExSettleReq(BaseModel):
     to_name: Optional[str] = None
 
 
+class SplitExSettleInitiateReq(BaseModel):
+    from_id: int
+    to_id: int
+    amount: float
+    payment_method: str  # 'offline' | 'online'
+    upi_id: Optional[str] = None
+
+
+class SplitExSettleVerifyReq(BaseModel):
+    from_id: int
+    to_id: int
+
+
 class SplitExLinkInviteReq(BaseModel):
     email_prefix: Optional[str] = None
 
@@ -225,6 +238,15 @@ def splitex_get_group_detail(group_id: int, current: Dict[str, Any] = Depends(_v
     summary = compute_member_balances(members, expenses)
     transfers = simplify_debts(members, expenses)
     access_level = sdb.get_user_access_level(group_id, uid, is_superadmin=is_sa)
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    req_map = sdb.get_group_settlement_requests(group_id)
+    member_upi_map = {int(m["id"]): m.get("upi_id") for m in members}
+    for t in transfers:
+        pair = (int(t["from_id"]), int(t["to_id"]))
+        sreq = req_map.get(pair)
+        t["to_upi_id"] = (sreq.get("upi_id") if sreq else None) or member_upi_map.get(int(t["to_id"]))
+        t["settlement_status"] = sreq["status"] if sreq else None
+        t["payment_method"] = sreq["payment_method"] if sreq else None
     ro_url = f"{_get_app_base_url()}/?splitex_invite={grp['invite_token']}&mode=readonly" if grp.get("invite_token") else ""
     return {
         "status": "success",
@@ -236,6 +258,7 @@ def splitex_get_group_detail(group_id: int, current: Dict[str, Any] = Depends(_v
             "transfers": transfers,
             "access_level": access_level,
             "is_creator_or_sa": is_sa or (grp["user_id"] == uid),
+            "current_user_member_ids": user_member_ids,
             "readonly_link": ro_url,
         },
     }
@@ -343,12 +366,66 @@ def splitex_delete_expense(group_id: int, expense_id: int, current: Dict[str, An
     return {"status": "success"}
 
 
+@router.post("/groups/{group_id}/settle-initiate")
+def splitex_settle_initiate(group_id: int, req: SplitExSettleInitiateReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    uid = current["splitex_user_id"]
+    grp = sdb.get_group(group_id, user_id=None if is_sa else uid)
+    if not grp:
+        raise HTTPException(status_code=404, detail="Group not found")
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    lvl = sdb.get_user_access_level(group_id, uid, is_superadmin=is_sa)
+    if int(req.from_id) not in user_member_ids and lvl not in ("add", "full") and not is_sa and grp["user_id"] != uid:
+        raise HTTPException(status_code=403, detail="Not authorized to initiate settlement for this transfer")
+    ok, msg = sdb.initiate_settlement_request(
+        group_id=group_id,
+        from_member_id=req.from_id,
+        to_member_id=req.to_id,
+        amount=req.amount,
+        payment_method=req.payment_method,
+        upi_id=req.upi_id,
+        created_by_user_id=uid,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "success", "message": msg}
+
+
+@router.post("/groups/{group_id}/settle-verify")
+def splitex_settle_verify(group_id: int, req: SplitExSettleVerifyReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    uid = current["splitex_user_id"]
+    grp = sdb.get_group(group_id, user_id=None if is_sa else uid)
+    if not grp:
+        raise HTTPException(status_code=404, detail="Group not found")
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    if int(req.to_id) not in user_member_ids and not is_sa and grp["user_id"] != uid:
+        raise HTTPException(status_code=403, detail="Only the payment recipient or group owner can verify receipt")
+    ok, msg = sdb.verify_settlement_request(
+        group_id=group_id,
+        from_member_id=req.from_id,
+        to_member_id=req.to_id,
+        verified_by_user_id=uid,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "success", "message": msg}
+
+
 @router.post("/groups/{group_id}/settle")
 def splitex_settle(group_id: int, req: SplitExSettleReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
-    if sdb.get_user_access_level(group_id, current["splitex_user_id"], is_superadmin=is_sa) != "full":
-        raise HTTPException(status_code=403, detail="Full access required to settle expenses")
+    uid = current["splitex_user_id"]
+    grp = sdb.get_group(group_id, user_id=None if is_sa else uid)
+    if not grp:
+        raise HTTPException(status_code=404, detail="Group not found")
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    lvl = sdb.get_user_access_level(group_id, uid, is_superadmin=is_sa)
+    if int(req.to_id) not in user_member_ids and lvl != "full" and not is_sa and grp["user_id"] != uid:
+        raise HTTPException(status_code=403, detail="Recipient or full access required to mark settled")
     reason = f"Settlement: {req.from_name or req.from_id} -> {req.to_name or req.to_id}"
     ok, msg = sdb.add_expense(
         group_id=group_id,
@@ -362,6 +439,7 @@ def splitex_settle(group_id: int, req: SplitExSettleReq, current: Dict[str, Any]
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
+    sdb.complete_settlement_request(group_id, req.from_id, req.to_id)
     sdb.check_and_auto_settle_group(group_id)
     return {"status": "success", "message": "Settlement recorded"}
 

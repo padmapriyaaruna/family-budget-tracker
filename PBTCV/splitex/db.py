@@ -139,7 +139,24 @@ class SplitExDB:
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS has_full_access BOOLEAN DEFAULT FALSE",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS access_level TEXT DEFAULT 'none'",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS invite_link TEXT NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS upi_id TEXT NULL",
                     "ALTER TABLE public.splitex_telegram_states ADD COLUMN IF NOT EXISTS draft_split_member_ids TEXT",
+                    """
+                    CREATE TABLE IF NOT EXISTS public.splitex_settlement_requests (
+                        id SERIAL PRIMARY KEY,
+                        group_id INTEGER NOT NULL REFERENCES public.splitex_groups(id) ON DELETE CASCADE,
+                        from_member_id INTEGER NOT NULL REFERENCES public.splitex_members(id) ON DELETE CASCADE,
+                        to_member_id INTEGER NOT NULL REFERENCES public.splitex_members(id) ON DELETE CASCADE,
+                        amount NUMERIC NOT NULL,
+                        payment_method TEXT NOT NULL,
+                        upi_id TEXT,
+                        status TEXT NOT NULL DEFAULT 'pending_verification',
+                        created_by_user_id INTEGER,
+                        verified_by_user_id INTEGER,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        verified_at TIMESTAMP
+                    )
+                    """,
                 ]
             else:
                 stmts = [
@@ -251,9 +268,26 @@ class SplitExDB:
                     ("has_full_access", "INTEGER DEFAULT 0"),
                     ("access_level", "TEXT DEFAULT 'none'"),
                     ("invite_link", "TEXT"),
+                    ("upi_id", "TEXT"),
                 ):
                     if col_def[0] not in mcols:
                         cursor.execute(f"ALTER TABLE splitex_members ADD COLUMN {col_def[0]} {col_def[1]}")
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS splitex_settlement_requests (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        group_id INTEGER NOT NULL REFERENCES splitex_groups(id) ON DELETE CASCADE,
+                        from_member_id INTEGER NOT NULL REFERENCES splitex_members(id) ON DELETE CASCADE,
+                        to_member_id INTEGER NOT NULL REFERENCES splitex_members(id) ON DELETE CASCADE,
+                        amount REAL NOT NULL,
+                        payment_method TEXT NOT NULL,
+                        upi_id TEXT,
+                        status TEXT NOT NULL DEFAULT 'pending_verification',
+                        created_by_user_id INTEGER,
+                        verified_by_user_id INTEGER,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        verified_at TIMESTAMP
+                    )
+                """)
 
             # Backfill missing invite_token on existing groups
             self.base_db._execute(cursor, "SELECT id FROM splitex_groups WHERE invite_token IS NULL OR TRIM(invite_token) = ''")
@@ -543,12 +577,12 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, access_level, invite_link, created_at
+                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, access_level, invite_link, upi_id, created_at
                    FROM splitex_members WHERE group_id = ? ORDER BY id ASC""",
                 (group_id,),
             )
             return [
-                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "access_level", "invite_link", "created_at"])
+                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "access_level", "invite_link", "upi_id", "created_at"])
                 for r in cursor.fetchall()
             ]
         except Exception:
@@ -1000,3 +1034,125 @@ class SplitExDB:
             self.base_db.conn.rollback()
             print(f"⚠️ upsert_telegram_state error: {e}")
             return False
+
+    # ==================== Settlement Verification Workflow ====================
+
+    def get_user_member_ids(self, group_id: int, user_id: int) -> List[int]:
+        """Return all splitex_members.id in group_id linked to user_id."""
+        members = self.get_members(group_id)
+        return [int(m["id"]) for m in members if m.get("linked_user_id") == user_id]
+
+    def get_group_settlement_requests(self, group_id: int) -> Dict[Tuple[int, int], Dict[str, Any]]:
+        """Return active settlement requests keyed by (from_member_id, to_member_id)."""
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """SELECT id, group_id, from_member_id, to_member_id, amount, payment_method, upi_id, status, created_by_user_id, verified_by_user_id, created_at, verified_at
+                   FROM splitex_settlement_requests
+                   WHERE group_id = ? AND status IN ('pending_verification', 'verified')
+                   ORDER BY id DESC""",
+                (group_id,),
+            )
+            keys = [
+                "id", "group_id", "from_member_id", "to_member_id", "amount",
+                "payment_method", "upi_id", "status", "created_by_user_id",
+                "verified_by_user_id", "created_at", "verified_at",
+            ]
+            out: Dict[Tuple[int, int], Dict[str, Any]] = {}
+            for r in cursor.fetchall():
+                d = self._row_to_dict(r, keys)
+                pair = (int(d["from_member_id"]), int(d["to_member_id"]))
+                if pair not in out:
+                    out[pair] = d
+            return out
+        except Exception as e:
+            print(f"⚠️ get_group_settlement_requests error: {e}")
+            return {}
+
+    def initiate_settlement_request(
+        self,
+        group_id: int,
+        from_member_id: int,
+        to_member_id: int,
+        amount: float,
+        payment_method: str,
+        upi_id: Optional[str] = None,
+        created_by_user_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """Record an offline or online settlement payment awaiting recipient verification."""
+        method = (payment_method or "offline").strip().lower()
+        if method not in ("offline", "online"):
+            return False, "Invalid payment method"
+        clean_upi = (upi_id or "").strip() or None
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            # Supersede any prior open request for this pair
+            self.base_db._execute(
+                cursor,
+                """UPDATE splitex_settlement_requests
+                   SET status = 'superseded'
+                   WHERE group_id = ? AND from_member_id = ? AND to_member_id = ? AND status IN ('pending_verification', 'verified')""",
+                (group_id, from_member_id, to_member_id),
+            )
+            self.base_db._execute(
+                cursor,
+                """INSERT INTO splitex_settlement_requests
+                   (group_id, from_member_id, to_member_id, amount, payment_method, upi_id, status, created_by_user_id)
+                   VALUES (?, ?, ?, ?, ?, ?, 'pending_verification', ?)""",
+                (group_id, from_member_id, to_member_id, float(amount), method, clean_upi, created_by_user_id),
+            )
+            if clean_upi:
+                self.base_db._execute(
+                    cursor,
+                    "UPDATE splitex_members SET upi_id = ? WHERE id = ? AND group_id = ?",
+                    (clean_upi, to_member_id, group_id),
+                )
+            self.base_db.conn.commit()
+            return True, f"{method.capitalize()} payment submitted for recipient verification."
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to initiate settlement: {e}"
+
+    def verify_settlement_request(
+        self,
+        group_id: int,
+        from_member_id: int,
+        to_member_id: int,
+        verified_by_user_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """Mark an open settlement request as verified by the recipient."""
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """UPDATE splitex_settlement_requests
+                   SET status = 'verified', verified_by_user_id = ?, verified_at = CURRENT_TIMESTAMP
+                   WHERE group_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'pending_verification'""",
+                (verified_by_user_id, group_id, from_member_id, to_member_id),
+            )
+            self.base_db.conn.commit()
+            return True, "Payment receipt verified!"
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to verify settlement: {e}"
+
+    def complete_settlement_request(self, group_id: int, from_member_id: int, to_member_id: int) -> None:
+        """Mark open settlement requests for (from_member_id, to_member_id) as settled."""
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """UPDATE splitex_settlement_requests
+                   SET status = 'settled'
+                   WHERE group_id = ? AND from_member_id = ? AND to_member_id = ? AND status IN ('pending_verification', 'verified')""",
+                (group_id, from_member_id, to_member_id),
+            )
+            self.base_db.conn.commit()
+        except Exception as e:
+            self.base_db.conn.rollback()
+            print(f"⚠️ complete_settlement_request error: {e}")

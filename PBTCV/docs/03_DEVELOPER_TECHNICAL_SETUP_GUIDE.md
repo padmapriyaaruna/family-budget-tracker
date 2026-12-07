@@ -156,3 +156,8 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **Balance Sheet Response Shape:** `GET /api/balance-sheet/{user_id}` returns `years["YYYY"] = { yearly_cumulative: [...], months: { "1": [...] } }` where each entry contains `{ category, allocated, spent, balance }`.
 - **Telegram Confirmation Summary:** Includes `Remaining Balance (<Category>)` computed via `MultiUserDB.get_category_allocation_balance(user_id, category, year, month)`.
 - **Endpoint:** `GET /api/expenses/payment-details/{user_id}` returns `{ status, data: [...] }` with the user's distinct saved payment details.
+- **SplitEx Settlement Endpoints:**
+  - `POST /api/splitex/groups/{group_id}/settle-initiate` (`{ from_id, to_id, amount, payment_method, upi_id? }`)
+  - `POST /api/splitex/groups/{group_id}/settle-verify` (`{ from_id, to_id }`)
+  - `POST /api/splitex/groups/{group_id}/settle` (`{ from_id, to_id, amount, from_name?, to_name? }`)
+  - `GET /api/splitex/groups/{group_id}` includes `current_user_member_ids` and per-transfer `to_upi_id`, `settlement_status`, and `payment_method`.
