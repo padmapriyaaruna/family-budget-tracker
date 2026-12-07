@@ -701,130 +701,29 @@ def _render_dashboard(
                     sdb.mark_group_settled(group_id)
                     st.rerun()
         else:
-            from urllib.parse import quote as _url_quote
-            u = st.session_state.get("splitex_user") or {}
-            uid = u.get("id")
-            user_member_ids = sdb.get_user_member_ids(group_id, uid) if uid else []
-            req_map = sdb.get_group_settlement_requests(group_id)
-            member_upi_map = {int(m["id"]): (m.get("upi_id") or "") for m in members}
-
             for idx, t in enumerate(transfers):
-                from_id = int(t["from_id"])
-                to_id = int(t["to_id"])
-                is_payer = from_id in user_member_ids
-                is_recipient = to_id in user_member_ids
-                show_recipient_controls = is_recipient or (is_creator_or_sa and not is_payer)
-                sreq = req_map.get((from_id, to_id))
-                req_status = sreq["status"] if sreq else None
-                pay_method = sreq.get("payment_method") if sreq else None
-
-                st.info(f"**{t['from_name']}** owes **{t['to_name']}** `₹{t['amount']:,.2f}`")
-
-                if show_recipient_controls:
-                    if req_status == "pending_verification":
-                        method_label = "Offline" if pay_method == "offline" else "Online"
-                        st.caption(f"📩 {method_label} payment submitted by {t['from_name']} — click **Verified** once received.")
-                    elif req_status == "verified":
-                        st.caption("✅ Receipt verified — click **Settled** to finalize.")
-                    else:
-                        st.caption(f"⏳ Waiting for {t['from_name']} to initiate Settle Up.")
-
-                    rc1, rc2 = st.columns(2)
-                    if rc1.button(
-                        "✅ Verified" if req_status == "verified" else "Verify",
-                        key=f"splitex_verify_{group_id}_{idx}",
-                        disabled=(req_status != "pending_verification"),
-                        use_container_width=True,
-                    ):
-                        ok, msg = sdb.verify_settlement_request(group_id, from_id, to_id, verified_by_user_id=uid)
-                        if ok:
-                            st.success(msg)
-                            st.rerun()
-                        else:
-                            st.error(msg)
-
-                    if rc2.button(
-                        "Settled",
-                        key=f"splitex_settle_{group_id}_{idx}",
-                        disabled=(req_status != "verified"),
-                        use_container_width=True,
-                        type="primary" if req_status == "verified" else "secondary",
-                    ):
+                if can_edit:
+                    tc1, tc2 = st.columns([3, 1])
+                    tc1.info(f"**{t['from_name']}** owes **{t['to_name']}** `₹{t['amount']:,.2f}`")
+                    if tc2.button("Settle Up", key=f"splitex_settle_{group_id}_{idx}", use_container_width=True):
                         ok, msg = sdb.add_expense(
                             group_id=group_id,
                             expense_date=date.today().strftime("%Y-%m-%d"),
                             reason=f"Settlement: {t['from_name']} -> {t['to_name']}",
                             amount=t["amount"],
-                            paid_by_member_id=from_id,
+                            paid_by_member_id=t["from_id"],
                             split_type="exact",
-                            splits={to_id: t["amount"]},
+                            splits={t["to_id"]: t["amount"]},
                             is_settlement=True,
                         )
                         if ok:
-                            sdb.complete_settlement_request(group_id, from_id, to_id)
                             sdb.check_and_auto_settle_group(group_id)
                             st.success(f"Recorded settlement of ₹{t['amount']:,.2f}!")
                             st.rerun()
                         else:
                             st.error(msg)
                 else:
-                    if req_status == "pending_verification":
-                        method_label = "Offline" if pay_method == "offline" else "Online"
-                        st.caption(f"⏳ {method_label} payment submitted — awaiting verification from {t['to_name']}.")
-                    elif req_status == "verified":
-                        st.caption(f"✅ Verified by {t['to_name']} — awaiting final Settled confirmation.")
-                    else:
-                        open_key = f"splitex_open_settle_{group_id}_{from_id}_{to_id}"
-                        if st.button("Settle Up", key=f"splitex_settle_btn_{group_id}_{idx}", use_container_width=True):
-                            st.session_state[open_key] = not st.session_state.get(open_key, False)
-
-                        if st.session_state.get(open_key, False):
-                            st.markdown("**Choose Payment Method:**")
-                            pc1, pc2 = st.columns(2)
-                            if pc1.button("💵 Offline Payment", key=f"splitex_offline_{group_id}_{idx}", use_container_width=True):
-                                ok, msg = sdb.initiate_settlement_request(
-                                    group_id, from_id, to_id, t["amount"], "offline", created_by_user_id=uid
-                                )
-                                if ok:
-                                    st.session_state[open_key] = False
-                                    st.success(msg)
-                                    st.rerun()
-                                else:
-                                    st.error(msg)
-
-                            default_upi = (sreq.get("upi_id") if sreq else "") or member_upi_map.get(to_id, "")
-                            upi_input = pc2.text_input(
-                                f"{t['to_name']}'s UPI ID",
-                                value=default_upi,
-                                placeholder="e.g. name@okicici",
-                                key=f"splitex_upi_{group_id}_{idx}",
-                            )
-                            if pc2.button("📱 Online Payment (UPI)", key=f"splitex_online_{group_id}_{idx}", use_container_width=True):
-                                clean_upi = (upi_input or "").strip()
-                                if not clean_upi or "@" not in clean_upi:
-                                    st.error("Please enter a valid UPI ID (e.g. name@okicici)")
-                                else:
-                                    ok, msg = sdb.initiate_settlement_request(
-                                        group_id, from_id, to_id, t["amount"], "online", upi_id=clean_upi, created_by_user_id=uid
-                                    )
-                                    if ok:
-                                        upi_url = (
-                                            f"upi://pay?pa={_url_quote(clean_upi)}"
-                                            f"&pn={_url_quote(t['to_name'])}"
-                                            f"&am={float(t['amount']):.2f}"
-                                            f"&cu=INR"
-                                            f"&tn={_url_quote('SplitEx Settlement')}"
-                                        )
-                                        st.session_state[f"splitex_upi_url_{group_id}_{idx}"] = upi_url
-                                        st.success("Online payment initiated! Scan QR or open UPI link below, then recipient can Verify.")
-                                    else:
-                                        st.error(msg)
-
-                            saved_upi_url = st.session_state.get(f"splitex_upi_url_{group_id}_{idx}")
-                            if saved_upi_url:
-                                qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=200x200&data={_url_quote(saved_upi_url, safe='')}"
-                                st.image(qr_url, caption=f"Scan to pay ₹{t['amount']:,.2f} to {t['to_name']}", width=200)
-                                st.markdown(f"[📲 Open in UPI App]({saved_upi_url})")
+                    st.info(f"**{t['from_name']}** owes **{t['to_name']}** `₹{t['amount']:,.2f}`")
 
     st.markdown("---")
     st.subheader("🧾 Expense History")
