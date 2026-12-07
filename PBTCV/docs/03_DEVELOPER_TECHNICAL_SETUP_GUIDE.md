@@ -155,3 +155,4 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **Performance Note:** Avoid `st.cache_resource.clear()` in Streamlit mutation handlers so `get_database()` remains cached; `MultiUserDB._initialize_tables()` skips DDL/migrations on PostgreSQL once the latest schema columns/tables exist.
 - **Balance Sheet Response Shape:** `GET /api/balance-sheet/{user_id}` returns `years["YYYY"] = { yearly_cumulative: [...], months: { "1": [...] } }` where each entry contains `{ category, allocated, spent, balance }`.
 - **Telegram Confirmation Summary:** Includes `Remaining Balance (<Category>)` computed via `MultiUserDB.get_category_allocation_balance(user_id, category, year, month)`.
+- **Endpoint:** `GET /api/expenses/payment-details/{user_id}` returns `{ status, data: [...] }` with the user's distinct saved payment details.

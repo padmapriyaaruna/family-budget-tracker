@@ -144,6 +144,23 @@ def _get_subcategory_options(user_id: int) -> list:
     return merged
 
 
+CUSTOM_PAYMENT_DETAILS_OPTION = "➕ Add Custom Payment Details..."
+
+
+def _get_payment_details_options(user_id: int) -> list:
+    """Return user's previously saved payment details plus custom entry option."""
+    saved = db.get_user_distinct_payment_details(user_id, limit=50) or []
+    seen = set()
+    merged = []
+    for item in saved:
+        cleaned = (item or "").strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            merged.append(cleaned)
+    merged.append(CUSTOM_PAYMENT_DETAILS_OPTION)
+    return merged
+
+
 def _get_api_base_url() -> str:
     """Resolve backend API base URL from environment or Streamlit secrets."""
     env_url = os.getenv("API_BASE_URL") or os.getenv("BACKEND_API_URL")
@@ -1754,8 +1771,13 @@ def show_member_expense_tracking(user_id):
                     payment_mode_options = ["UPI", "Credit Card", "Debit Card", "Netbanking", "Cash"]
                     expense_payment_mode = st.selectbox("Payment Mode", options=payment_mode_options)
                     
-                    # Payment Details text box
-                    expense_payment_details = st.text_input("Payment Details", placeholder="e.g., Card ending in 1234, UPI ID, etc.")
+                    # Payment Details dropdown (includes saved payment details + option to add new)
+                    payment_details_options = _get_payment_details_options(user_id)
+                    expense_payment_details_sel = st.selectbox("Payment Details", options=payment_details_options)
+                    custom_payment_details = st.text_input(
+                        "Custom Payment Details",
+                        placeholder="Enter new payment details if '➕ Add Custom Payment Details...' is selected"
+                    )
                     
                     # Spend Type dropdown
                     spend_type_options = ["Necessary", "Unnecessary"]
@@ -1771,6 +1793,11 @@ def show_member_expense_tracking(user_id):
                             if expense_subcategory == CUSTOM_SUBCATEGORY_OPTION
                             else expense_subcategory
                         )
+                        final_payment_details = (
+                            custom_payment_details.strip()
+                            if expense_payment_details_sel == CUSTOM_PAYMENT_DETAILS_OPTION
+                            else expense_payment_details_sel
+                        ) or None
                         if expense_subcategory == CUSTOM_SUBCATEGORY_OPTION and not final_subcategory:
                             st.error("⚠️ Please enter a custom subcategory name")
                         # Conditional validation: Comment required if subcategory is "Others"
@@ -1778,7 +1805,7 @@ def show_member_expense_tracking(user_id):
                             st.error("⚠️ Comment is required when subcategory is 'Others'")
                         else:
                             if db.add_expense(user_id, expense_date.strftime(config.DATE_FORMAT), 
-                                            expense_category, expense_amount, expense_comment, final_subcategory, expense_payment_mode, expense_payment_details, expense_spend_type):
+                                            expense_category, expense_amount, expense_comment, final_subcategory, expense_payment_mode, final_payment_details, expense_spend_type):
                                 st.success(f"✅ Added expense: {config.CURRENCY_SYMBOL}{expense_amount:,.2f}")
                                 st.cache_data.clear()
                                 st.rerun()
@@ -1967,9 +1994,22 @@ def show_member_expense_tracking(user_id):
                                     payment_mode_index = payment_mode_options.index(current_payment_mode) if current_payment_mode in payment_mode_options else 0
                                     new_payment_mode = st.selectbox("Payment Mode", options=payment_mode_options, index=payment_mode_index, key=f"edit_exp_payment_mode_{expense_id}")
                                     
-                                    # Payment Details text box
-                                    current_payment_details = selected_row.get('payment_details', None) or ""
-                                    new_payment_details = st.text_input("Payment Details", value=current_payment_details, placeholder="e.g., Card ending in 1234, UPI ID, etc.", key=f"edit_exp_payment_details_{expense_id}")
+                                    # Payment Details dropdown (includes saved payment details + option to add new)
+                                    payment_details_options = _get_payment_details_options(user_id)
+                                    current_payment_details = (selected_row.get('payment_details', None) or "").strip()
+                                    if current_payment_details and current_payment_details in payment_details_options:
+                                        payment_details_index = payment_details_options.index(current_payment_details)
+                                        default_custom_pd = ""
+                                    else:
+                                        payment_details_index = payment_details_options.index(CUSTOM_PAYMENT_DETAILS_OPTION)
+                                        default_custom_pd = current_payment_details
+                                    new_payment_details_sel = st.selectbox("Payment Details", options=payment_details_options, index=payment_details_index, key=f"edit_exp_payment_details_{expense_id}")
+                                    new_custom_payment_details = st.text_input(
+                                        "Custom Payment Details",
+                                        value=default_custom_pd,
+                                        placeholder="Enter new payment details if '➕ Add Custom Payment Details...' is selected",
+                                        key=f"edit_exp_custom_payment_details_{expense_id}"
+                                    )
                                     
                                     # Spend Type dropdown
                                     spend_type_options = ["Necessary", "Unnecessary"]
@@ -1986,6 +2026,11 @@ def show_member_expense_tracking(user_id):
                                             if new_subcategory == CUSTOM_SUBCATEGORY_OPTION
                                             else new_subcategory
                                         )
+                                        final_new_payment_details = (
+                                            new_custom_payment_details.strip()
+                                            if new_payment_details_sel == CUSTOM_PAYMENT_DETAILS_OPTION
+                                            else new_payment_details_sel
+                                        ) or None
                                         # Conditional validation: Comment required if subcategory is "Others"
                                         if new_subcategory == CUSTOM_SUBCATEGORY_OPTION and not final_new_subcategory:
                                             st.error("⚠️ Please enter a custom subcategory name")
@@ -1999,7 +2044,7 @@ def show_member_expense_tracking(user_id):
                                             old_category = selected_row['category']
                                             old_amount = float(selected_row['amount'])
                                             if db.update_expense(expense_id, user_id, new_date.strftime(config.DATE_FORMAT), 
-                                                               new_category, new_amount, old_category, old_amount, new_comment, final_new_subcategory, None, new_payment_mode, new_payment_details, new_spend_type):
+                                                               new_category, new_amount, old_category, old_amount, new_comment, final_new_subcategory, None, new_payment_mode, final_new_payment_details, new_spend_type):
                                                 st.success("✅ Updated successfully!")
                                                 st.cache_data.clear()
                                                 st.rerun()

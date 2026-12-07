@@ -1863,6 +1863,20 @@ def get_expense_subcategories(user_id: int, current_user: dict = Depends(verify_
     return {"status": "success", "data": merged}
 
 
+@app.get("/api/expenses/payment-details/{user_id}")
+def get_expense_payment_details(user_id: int, current_user: dict = Depends(verify_jwt_token)):
+    """Return user's distinct saved payment details."""
+    saved = db.get_user_distinct_payment_details(user_id, limit=50) or []
+    seen = set()
+    merged = []
+    for item in saved:
+        cleaned = (item or "").strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            merged.append(cleaned)
+    return {"status": "success", "data": merged}
+
+
 # ==================== Telegram Bot Endpoints ====================
 
 _telegram_webhook_lock = threading.Lock()
