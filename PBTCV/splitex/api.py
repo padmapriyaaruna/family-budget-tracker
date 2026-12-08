@@ -193,7 +193,14 @@ def splitex_update_upi(req: SplitExUpiUpdateReq, current: Dict[str, Any] = Depen
 @router.post("/auth/login")
 def splitex_login(req: SplitExLoginReq):
     sdb = _get_sdb()
-    ok, res = sdb.authenticate_user(req.email, req.password)
+    clean_email = (req.email or "").strip()
+    ok, res = sdb.authenticate_user(clean_email, req.password)
+    if not ok and _base_db_ref is not None:
+        bt_ok, bt_user = _base_db_ref.authenticate_user(clean_email, req.password)
+        if bt_ok and bt_user and bt_user.get("role") != "superadmin":
+            suser = sdb.get_or_create_user_by_email(bt_user.get("email", clean_email), bt_user.get("full_name"))
+            if suser:
+                ok, res = True, suser
     if not ok:
         raise HTTPException(status_code=401, detail=res)
     token = _create_splitex_jwt(res["id"], res["email"], res.get("name") or res["email"], is_superadmin=False)
