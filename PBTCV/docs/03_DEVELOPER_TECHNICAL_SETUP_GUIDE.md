@@ -162,3 +162,4 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `PUT /api/splitex/groups/{group_id}/members/{member_id}/role` (`{ member_role: 'member'|'admin'|'co_owner' }`)
   - `PUT /api/splitex/auth/upi` (`{ upi_id }`)
   - `POST /api/splitex/groups/{group_id}/settle-initiate` & `POST /api/splitex/groups/{group_id}/settle-verify` (`full` | `partial`)
+- **Member Creation Payload:** `POST /api/splitex/groups/{group_id}/members` accepts `{ name, upi_id?, member_role? }` (`'member'` | `'admin'` | `'co_owner'`).

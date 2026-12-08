@@ -670,13 +670,18 @@ class SplitExDB:
 
     # ==================== Members ====================
 
-    def add_member(self, group_id: int, name: str, upi_id: Optional[str] = None) -> Tuple[bool, str]:
+    def add_member(self, group_id: int, name: str, upi_id: Optional[str] = None, member_role: str = "member") -> Tuple[bool, str]:
         clean_name = (name or "").strip()
         if not clean_name:
             return False, "Please enter a person's name."
         clean_upi = (upi_id or "").strip() or None
         if clean_upi and "@" not in clean_upi:
             return False, "Please enter a valid UPI ID (e.g., name@okicici) or leave it blank."
+        clean_role = (member_role or "member").strip().lower()
+        if clean_role not in ("member", "admin", "co_owner"):
+            clean_role = "member"
+        access_lvl = "full" if clean_role in ("admin", "co_owner") else "none"
+        full_val: Any = (access_lvl == "full") if self.use_postgres else (1 if access_lvl == "full" else 0)
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
@@ -689,8 +694,8 @@ class SplitExDB:
                 return False, f"'{clean_name}' is already added to this group."
             self.base_db._execute(
                 cursor,
-                "INSERT INTO splitex_members (group_id, name, upi_id, member_role) VALUES (?, ?, ?, 'member')",
-                (group_id, clean_name, clean_upi),
+                "INSERT INTO splitex_members (group_id, name, upi_id, member_role, access_level, has_full_access) VALUES (?, ?, ?, ?, ?, ?)",
+                (group_id, clean_name, clean_upi, clean_role, access_lvl, full_val),
             )
             self.base_db.conn.commit()
             return True, f"Added {clean_name}."

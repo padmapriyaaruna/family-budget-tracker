@@ -452,17 +452,30 @@ def _render_people_section(
 
     if perms["can_manage_members"] and not readonly:
         with st.form("splitex_add_person_form", clear_on_submit=True):
-            c1, c2, c3 = st.columns([2.2, 2, 1])
+            c1, c2, c3, c4 = st.columns([2, 1.8, 1.4, 1])
             with c1:
                 person_name = st.text_input("Person Name", placeholder="e.g., Ravi, Karthik, Priya", key="splitex_person_input")
             with c2:
                 person_upi = st.text_input("UPI ID (Optional)", placeholder="e.g., ravi@okicici", key="splitex_person_upi_input")
             with c3:
+                add_role_opts = ["member"]
+                if perms["can_delegate_admin"]:
+                    add_role_opts.append("admin")
+                if perms["can_delegate_co_owner"]:
+                    add_role_opts.append("co_owner")
+                add_role_labels = {"member": "Member Only", "admin": "🛡️ Admin", "co_owner": "🤝 Co-Host"}
+                person_role = st.selectbox(
+                    "Role",
+                    options=add_role_opts,
+                    format_func=lambda k: add_role_labels[k],
+                    key="splitex_person_role_input",
+                )
+            with c4:
                 st.write("")
                 st.write("")
                 added = st.form_submit_button("Add Person", use_container_width=True)
             if added:
-                ok, msg = sdb.add_member(group_id, person_name, upi_id=person_upi)
+                ok, msg = sdb.add_member(group_id, person_name, upi_id=person_upi, member_role=person_role)
                 if ok:
                     st.rerun()
                 else:
@@ -485,10 +498,10 @@ def _render_people_section(
                 if is_owner_row:
                     role_badge = " — 👑 Owner"
                 elif m_role == "co_owner":
-                    role_badge = " — 🤝 Co-Owner"
+                    role_badge = " — 🤝 Co-Host"
                 elif m_role == "admin":
                     role_badge = " — 🛡️ Admin"
-                elif linked_uid:
+                else:
                     if cur_lvl == "full":
                         role_badge = " — 🟢 Full Access"
                     elif cur_lvl == "edit":
@@ -497,6 +510,8 @@ def _render_people_section(
                         role_badge = " — 🔵 Add Only"
                     else:
                         role_badge = " — 🟡 View Only"
+                    if not linked_uid:
+                        role_badge += " (Not Joined)"
 
                 email_txt = f" (`{m['email']}`)" if m.get("email") else ""
                 upi_txt = f" | UPI: `{m['upi_id']}`" if m.get("upi_id") else ""
@@ -526,7 +541,7 @@ def _render_people_section(
                             st.rerun()
 
                 with mc3:
-                    if linked_uid and not is_owner_row and m_role not in ("admin", "co_owner") and perms["can_grant_access"]:
+                    if not is_owner_row and m_role not in ("admin", "co_owner") and perms["can_grant_access"]:
                         lvl_labels = {
                             "none": "View Only",
                             "add": "Add Expense Only",
@@ -548,13 +563,13 @@ def _render_people_section(
                             st.rerun()
 
                 with mc4:
-                    if linked_uid and not is_owner_row:
+                    if not is_owner_row:
                         if perms["can_delegate_co_owner"]:
                             role_opts = ["member", "admin", "co_owner"]
-                            role_names = {"member": "Member", "admin": "🛡️ Admin", "co_owner": "🤝 Co-Owner"}
+                            role_names = {"member": "Member Only", "admin": "🛡️ Admin", "co_owner": "🤝 Co-Host"}
                         elif perms["can_delegate_admin"] and m_role != "co_owner":
                             role_opts = ["member", "admin"]
-                            role_names = {"member": "Member", "admin": "🛡️ Admin"}
+                            role_names = {"member": "Member Only", "admin": "🛡️ Admin"}
                         else:
                             role_opts = []
                             role_names = {}

@@ -103,6 +103,7 @@ class SplitExGroupReq(BaseModel):
 class SplitExMemberReq(BaseModel):
     name: str
     upi_id: Optional[str] = None
+    member_role: str = "member"
 
 
 class SplitExInviteReq(BaseModel):
@@ -337,8 +338,13 @@ def splitex_add_member(group_id: int, req: SplitExMemberReq, current: Dict[str, 
     is_sa = bool(current.get("is_superadmin"))
     perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
     if not perms["can_manage_members"]:
-        raise HTTPException(status_code=403, detail="Only Owner, Co-Owner, or Admin can add members")
-    ok, msg = sdb.add_member(group_id, req.name, upi_id=req.upi_id)
+        raise HTTPException(status_code=403, detail="Only Owner, Co-Host, or Admin can add members")
+    target_role = (req.member_role or "member").strip().lower()
+    if target_role == "co_owner" and not perms["can_delegate_co_owner"]:
+        raise HTTPException(status_code=403, detail="Only the Group Owner can add a Co-Host")
+    if target_role == "admin" and not perms["can_delegate_admin"]:
+        raise HTTPException(status_code=403, detail="Only Owner or Co-Host can add an Admin")
+    ok, msg = sdb.add_member(group_id, req.name, upi_id=req.upi_id, member_role=target_role)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "success", "message": msg}
