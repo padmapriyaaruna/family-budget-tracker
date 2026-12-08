@@ -128,3 +128,7 @@ Fields are validated and prompted in deterministic order:
 - **Balance Sheet Category & Yearly Cumulative Structure:** `get_balance_sheet_data(user_id)` parses expense dates (`YYYY-MM`, matching `get_all_allocations`) and returns `{ "<year>": { "yearly_cumulative": [{category, allocated, spent, balance}], "months": { "<month>": [{category, allocated, spent, balance}] } } }`.
 - **Telegram Remaining Category Balance:** `MultiUserDB.get_category_allocation_balance(user_id, category, year, month)` computes `allocated_amount - SUM(expenses.amount)` for the target period, and `telegram_service._prompt_next_missing_field()` appends it to the saved expense confirmation summary.
 - **Payment Details Options Endpoint:** `GET /api/expenses/payment-details/{user_id}` (JWT protected) merges `MultiUserDB.get_user_distinct_payment_details(user_id, limit=50)` case-insensitively for web & mobile dropdowns.
+- **SplitEx Revamp Architecture:**
+  - `splitex_users.upi_id`, `splitex_groups.is_frozen`, `splitex_groups.owner_is_member`, `splitex_members.upi_id`, `splitex_members.member_role` (`owner`|`co_owner`|`admin`|`member`), and `splitex_settlement_requests` (`owed_amount`, `paid_amount`, `payment_method`, `status`, `settlement_type`).
+  - `SplitExDB.get_user_permissions(group_id, user_id, is_superadmin)` computes role flags and enforces `is_frozen` across add/edit/delete expense endpoints.
+  - `SplitExDB.initiate_settlement_request(...)` + `verify_and_settle_request(..., settlement_type='full'|'partial')` handle receiver-verified partial and full settlements.

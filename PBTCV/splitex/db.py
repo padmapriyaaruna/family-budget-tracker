@@ -132,6 +132,9 @@ class SplitExDB:
                     "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS invite_token TEXT UNIQUE",
                     "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS is_settled BOOLEAN DEFAULT FALSE",
                     "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS settled_at TIMESTAMP NULL",
+                    "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS is_frozen BOOLEAN DEFAULT FALSE",
+                    "ALTER TABLE public.splitex_groups ADD COLUMN IF NOT EXISTS owner_is_member BOOLEAN DEFAULT TRUE",
+                    "ALTER TABLE public.splitex_users ADD COLUMN IF NOT EXISTS upi_id TEXT NULL",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS email TEXT NULL",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS email_prefix TEXT NULL",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS mobile_number TEXT NULL",
@@ -139,7 +142,27 @@ class SplitExDB:
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS has_full_access BOOLEAN DEFAULT FALSE",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS access_level TEXT DEFAULT 'none'",
                     "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS invite_link TEXT NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS upi_id TEXT NULL",
+                    "ALTER TABLE public.splitex_members ADD COLUMN IF NOT EXISTS member_role TEXT DEFAULT 'member'",
                     "ALTER TABLE public.splitex_telegram_states ADD COLUMN IF NOT EXISTS draft_split_member_ids TEXT",
+                    """
+                    CREATE TABLE IF NOT EXISTS public.splitex_settlement_requests (
+                        id SERIAL PRIMARY KEY,
+                        group_id INTEGER NOT NULL REFERENCES public.splitex_groups(id) ON DELETE CASCADE,
+                        from_member_id INTEGER NOT NULL REFERENCES public.splitex_members(id) ON DELETE CASCADE,
+                        to_member_id INTEGER NOT NULL REFERENCES public.splitex_members(id) ON DELETE CASCADE,
+                        owed_amount NUMERIC NOT NULL,
+                        paid_amount NUMERIC NOT NULL,
+                        payment_method TEXT NOT NULL,
+                        upi_id TEXT,
+                        status TEXT NOT NULL DEFAULT 'pending_verification',
+                        settlement_type TEXT,
+                        created_by_user_id INTEGER,
+                        verified_by_user_id INTEGER,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        verified_at TIMESTAMP
+                    )
+                    """,
                 ]
             else:
                 stmts = [
@@ -232,6 +255,10 @@ class SplitExDB:
                 cols = [c[1] for c in cursor.fetchall()]
                 if "draft_split_member_ids" not in cols:
                     cursor.execute("ALTER TABLE splitex_telegram_states ADD COLUMN draft_split_member_ids TEXT")
+                cursor.execute("PRAGMA table_info(splitex_users)")
+                ucols = [c[1] for c in cursor.fetchall()]
+                if "upi_id" not in ucols:
+                    cursor.execute("ALTER TABLE splitex_users ADD COLUMN upi_id TEXT")
                 cursor.execute("PRAGMA table_info(splitex_groups)")
                 gcols = [c[1] for c in cursor.fetchall()]
                 if "invite_token" not in gcols:
@@ -240,6 +267,10 @@ class SplitExDB:
                     cursor.execute("ALTER TABLE splitex_groups ADD COLUMN is_settled INTEGER DEFAULT 0")
                 if "settled_at" not in gcols:
                     cursor.execute("ALTER TABLE splitex_groups ADD COLUMN settled_at TIMESTAMP")
+                if "is_frozen" not in gcols:
+                    cursor.execute("ALTER TABLE splitex_groups ADD COLUMN is_frozen INTEGER DEFAULT 0")
+                if "owner_is_member" not in gcols:
+                    cursor.execute("ALTER TABLE splitex_groups ADD COLUMN owner_is_member INTEGER DEFAULT 1")
                 cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_splitex_groups_invite_token ON splitex_groups(invite_token)")
                 cursor.execute("PRAGMA table_info(splitex_members)")
                 mcols = [c[1] for c in cursor.fetchall()]
@@ -251,9 +282,29 @@ class SplitExDB:
                     ("has_full_access", "INTEGER DEFAULT 0"),
                     ("access_level", "TEXT DEFAULT 'none'"),
                     ("invite_link", "TEXT"),
+                    ("upi_id", "TEXT"),
+                    ("member_role", "TEXT DEFAULT 'member'"),
                 ):
                     if col_def[0] not in mcols:
                         cursor.execute(f"ALTER TABLE splitex_members ADD COLUMN {col_def[0]} {col_def[1]}")
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS splitex_settlement_requests (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        group_id INTEGER NOT NULL REFERENCES splitex_groups(id) ON DELETE CASCADE,
+                        from_member_id INTEGER NOT NULL REFERENCES splitex_members(id) ON DELETE CASCADE,
+                        to_member_id INTEGER NOT NULL REFERENCES splitex_members(id) ON DELETE CASCADE,
+                        owed_amount REAL NOT NULL,
+                        paid_amount REAL NOT NULL,
+                        payment_method TEXT NOT NULL,
+                        upi_id TEXT,
+                        status TEXT NOT NULL DEFAULT 'pending_verification',
+                        settlement_type TEXT,
+                        created_by_user_id INTEGER,
+                        verified_by_user_id INTEGER,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        verified_at TIMESTAMP
+                    )
+                """)
 
             # Backfill missing invite_token on existing groups
             self.base_db._execute(cursor, "SELECT id FROM splitex_groups WHERE invite_token IS NULL OR TRIM(invite_token) = ''")
@@ -267,9 +318,10 @@ class SplitExDB:
 
     # ==================== Auth ====================
 
-    def register_user(self, email: str, password: str, name: Optional[str] = None) -> Tuple[bool, Any]:
+    def register_user(self, email: str, password: str, name: Optional[str] = None, upi_id: Optional[str] = None) -> Tuple[bool, Any]:
         clean_email = (email or "").strip().lower()
         clean_name = (name or "").strip() or clean_email.split("@")[0]
+        clean_upi = (upi_id or "").strip() or None
         if not EMAIL_REGEX.match(clean_email):
             return False, "Please enter a valid Email ID."
         if len(password or "") < 6:
@@ -284,18 +336,18 @@ class SplitExDB:
             if self.use_postgres:
                 self.base_db._execute(
                     cursor,
-                    "INSERT INTO splitex_users (name, email, password_hash) VALUES (?, ?, ?) RETURNING id, name, email",
-                    (clean_name, clean_email, pw_hash),
+                    "INSERT INTO splitex_users (name, email, password_hash, upi_id) VALUES (?, ?, ?, ?) RETURNING id, name, email, upi_id",
+                    (clean_name, clean_email, pw_hash, clean_upi),
                 )
                 row = cursor.fetchone()
-                user = self._row_to_dict(row, ["id", "name", "email"])
+                user = self._row_to_dict(row, ["id", "name", "email", "upi_id"])
             else:
                 self.base_db._execute(
                     cursor,
-                    "INSERT INTO splitex_users (name, email, password_hash) VALUES (?, ?, ?)",
-                    (clean_name, clean_email, pw_hash),
+                    "INSERT INTO splitex_users (name, email, password_hash, upi_id) VALUES (?, ?, ?, ?)",
+                    (clean_name, clean_email, pw_hash, clean_upi),
                 )
-                user = {"id": cursor.lastrowid, "name": clean_name, "email": clean_email}
+                user = {"id": cursor.lastrowid, "name": clean_name, "email": clean_email, "upi_id": clean_upi}
             self.base_db.conn.commit()
             return True, user
         except Exception as e:
@@ -309,18 +361,43 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                "SELECT id, name, email, password_hash FROM splitex_users WHERE LOWER(email) = ?",
+                "SELECT id, name, email, password_hash, upi_id FROM splitex_users WHERE LOWER(email) = ?",
                 (clean_email,),
             )
             row = cursor.fetchone()
             if not row:
                 return False, "Invalid Email ID or password."
-            data = self._row_to_dict(row, ["id", "name", "email", "password_hash"])
+            data = self._row_to_dict(row, ["id", "name", "email", "password_hash", "upi_id"])
             if not _verify_password(password or "", data["password_hash"]):
                 return False, "Invalid Email ID or password."
-            return True, {"id": data["id"], "name": data["name"], "email": data["email"]}
+            return True, {"id": data["id"], "name": data["name"], "email": data["email"], "upi_id": data.get("upi_id")}
         except Exception as e:
             return False, f"Sign in failed: {e}"
+
+    def get_user_by_id(self, user_id: int) -> Optional[Dict[str, Any]]:
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(cursor, "SELECT id, name, email, upi_id FROM splitex_users WHERE id = ?", (user_id,))
+            row = cursor.fetchone()
+            return self._row_to_dict(row, ["id", "name", "email", "upi_id"]) if row else None
+        except Exception:
+            return None
+
+    def update_user_upi(self, user_id: int, upi_id: str) -> Tuple[bool, str]:
+        clean_upi = (upi_id or "").strip()
+        if not clean_upi or "@" not in clean_upi:
+            return False, "Please enter a valid UPI ID (e.g., name@okicici)."
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(cursor, "UPDATE splitex_users SET upi_id = ? WHERE id = ?", (clean_upi, user_id))
+            self.base_db._execute(cursor, "UPDATE splitex_members SET upi_id = ? WHERE linked_user_id = ?", (clean_upi, user_id))
+            self.base_db.conn.commit()
+            return True, "UPI ID updated."
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to update UPI ID: {e}"
 
     def get_or_create_user_by_email(self, email: str, name: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Map a Budget Tracker email to its SplitEx user record (auto-creating if needed)."""
@@ -332,28 +409,28 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                "SELECT id, name, email FROM splitex_users WHERE LOWER(email) = ?",
+                "SELECT id, name, email, upi_id FROM splitex_users WHERE LOWER(email) = ?",
                 (clean_email,),
             )
             row = cursor.fetchone()
             if row:
-                return self._row_to_dict(row, ["id", "name", "email"])
+                return self._row_to_dict(row, ["id", "name", "email", "upi_id"])
             clean_name = (name or "").strip() or clean_email.split("@")[0]
             pw_hash = _hash_password(secrets.token_urlsafe(24))
             if self.use_postgres:
                 self.base_db._execute(
                     cursor,
-                    "INSERT INTO splitex_users (name, email, password_hash) VALUES (?, ?, ?) RETURNING id, name, email",
+                    "INSERT INTO splitex_users (name, email, password_hash) VALUES (?, ?, ?) RETURNING id, name, email, upi_id",
                     (clean_name, clean_email, pw_hash),
                 )
-                user = self._row_to_dict(cursor.fetchone(), ["id", "name", "email"])
+                user = self._row_to_dict(cursor.fetchone(), ["id", "name", "email", "upi_id"])
             else:
                 self.base_db._execute(
                     cursor,
                     "INSERT INTO splitex_users (name, email, password_hash) VALUES (?, ?, ?)",
                     (clean_name, clean_email, pw_hash),
                 )
-                user = {"id": cursor.lastrowid, "name": clean_name, "email": clean_email}
+                user = {"id": cursor.lastrowid, "name": clean_name, "email": clean_email, "upi_id": None}
             self.base_db.conn.commit()
             return user
         except Exception as e:
@@ -363,33 +440,103 @@ class SplitExDB:
 
     # ==================== Groups ====================
 
-    def create_group(self, user_id: int, title: str) -> Tuple[bool, Any]:
+    def create_group(
+        self,
+        user_id: int,
+        title: str,
+        join_as_member: bool = True,
+        owner_upi_id: Optional[str] = None,
+        owner_name: Optional[str] = None,
+    ) -> Tuple[bool, Any]:
         clean_title = (title or "").strip()
         if not clean_title:
             return False, "Please enter a Title."
+        clean_upi = (owner_upi_id or "").strip() or None
+        if join_as_member and (not clean_upi or "@" not in clean_upi):
+            return False, "Please enter a valid UPI ID (e.g., name@okicici) to join as a group member."
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
             inv_token = secrets.token_urlsafe(12)
+            oim_val: Any = bool(join_as_member) if self.use_postgres else (1 if join_as_member else 0)
+            frozen_val: Any = False if self.use_postgres else 0
             if self.use_postgres:
                 self.base_db._execute(
                     cursor,
-                    "INSERT INTO splitex_groups (user_id, title, invite_token) VALUES (?, ?, ?) RETURNING id, user_id, title, invite_token, is_settled, settled_at, created_at",
-                    (user_id, clean_title, inv_token),
+                    """INSERT INTO splitex_groups (user_id, title, invite_token, is_frozen, owner_is_member)
+                       VALUES (?, ?, ?, ?, ?)
+                       RETURNING id, user_id, title, invite_token, is_settled, settled_at, is_frozen, owner_is_member, created_at""",
+                    (user_id, clean_title, inv_token, frozen_val, oim_val),
                 )
-                grp = self._row_to_dict(cursor.fetchone(), ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"])
+                grp = self._row_to_dict(
+                    cursor.fetchone(),
+                    ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "is_frozen", "owner_is_member", "created_at"],
+                )
             else:
                 self.base_db._execute(
                     cursor,
-                    "INSERT INTO splitex_groups (user_id, title, invite_token) VALUES (?, ?, ?)",
-                    (user_id, clean_title, inv_token),
+                    "INSERT INTO splitex_groups (user_id, title, invite_token, is_frozen, owner_is_member) VALUES (?, ?, ?, ?, ?)",
+                    (user_id, clean_title, inv_token, frozen_val, oim_val),
                 )
-                grp = {"id": cursor.lastrowid, "user_id": user_id, "title": clean_title, "invite_token": inv_token, "is_settled": 0, "settled_at": None}
+                grp = {
+                    "id": cursor.lastrowid,
+                    "user_id": user_id,
+                    "title": clean_title,
+                    "invite_token": inv_token,
+                    "is_settled": 0,
+                    "settled_at": None,
+                    "is_frozen": 0,
+                    "owner_is_member": 1 if join_as_member else 0,
+                }
+            if join_as_member:
+                u = self.get_user_by_id(user_id)
+                member_name = (owner_name or (u.get("name") if u else None) or (u.get("email", "").split("@")[0] if u else "Owner")).strip() or "Owner"
+                member_email = u.get("email") if u else None
+                email_prefix = strip_email_domain(member_email or "")
+                full_val: Any = True if self.use_postgres else 1
+                if clean_upi:
+                    self.base_db._execute(cursor, "UPDATE splitex_users SET upi_id = ? WHERE id = ?", (clean_upi, user_id))
+                self.base_db._execute(
+                    cursor,
+                    """INSERT INTO splitex_members
+                       (group_id, name, email, email_prefix, linked_user_id, has_full_access, access_level, upi_id, member_role)
+                       VALUES (?, ?, ?, ?, ?, ?, 'full', ?, 'owner')""",
+                    (grp["id"], member_name, member_email, email_prefix, user_id, full_val, clean_upi),
+                )
             self.base_db.conn.commit()
             return True, grp
         except Exception as e:
             self.base_db.conn.rollback()
             return False, f"Failed to create group: {e}"
+
+    def delete_group(self, group_id: int, user_id: int, is_superadmin: bool = False) -> Tuple[bool, str]:
+        """Delete a group. Only the Group Owner or SuperAdmin may delete."""
+        grp = self.get_group(group_id)
+        if not grp:
+            return False, "Group not found."
+        if not is_superadmin and grp["user_id"] != user_id:
+            return False, "Only the Group Owner or SuperAdmin can delete a group."
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(cursor, "DELETE FROM splitex_groups WHERE id = ?", (group_id,))
+            self.base_db.conn.commit()
+            return True, "Group deleted."
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to delete group: {e}"
+
+    def set_group_frozen(self, group_id: int, frozen: bool) -> bool:
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            val: Any = bool(frozen) if self.use_postgres else (1 if frozen else 0)
+            self.base_db._execute(cursor, "UPDATE splitex_groups SET is_frozen = ? WHERE id = ?", (val, group_id))
+            self.base_db.conn.commit()
+            return True
+        except Exception:
+            self.base_db.conn.rollback()
+            return False
 
     def get_user_groups(self, user_id: int) -> List[Dict[str, Any]]:
         try:
@@ -412,14 +559,17 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                """SELECT DISTINCT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.created_at
+                """SELECT DISTINCT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.is_frozen, g.owner_is_member, g.created_at
                    FROM splitex_groups g
                    LEFT JOIN splitex_members m ON m.group_id = g.id AND m.linked_user_id = ?
                    WHERE g.user_id = ? OR m.linked_user_id = ?
                    ORDER BY g.id DESC""",
                 (user_id, user_id, user_id),
             )
-            return [self._row_to_dict(r, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"]) for r in cursor.fetchall()]
+            return [
+                self._row_to_dict(r, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "is_frozen", "owner_is_member", "created_at"])
+                for r in cursor.fetchall()
+            ]
         except Exception as e:
             print(f"⚠️ get_accessible_groups error: {e}")
             return []
@@ -431,14 +581,14 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                """SELECT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.created_at,
+                """SELECT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.is_frozen, g.owner_is_member, g.created_at,
                           u.name AS creator_name, u.email AS creator_email
                    FROM splitex_groups g
                    LEFT JOIN splitex_users u ON g.user_id = u.id
                    ORDER BY g.id DESC""",
             )
             return [
-                self._row_to_dict(r, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at", "creator_name", "creator_email"])
+                self._row_to_dict(r, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "is_frozen", "owner_is_member", "created_at", "creator_name", "creator_email"])
                 for r in cursor.fetchall()
             ]
         except Exception as e:
@@ -452,7 +602,7 @@ class SplitExDB:
             if user_id is not None:
                 self.base_db._execute(
                     cursor,
-                    """SELECT DISTINCT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.created_at
+                    """SELECT DISTINCT g.id, g.user_id, g.title, g.invite_token, g.is_settled, g.settled_at, g.is_frozen, g.owner_is_member, g.created_at
                        FROM splitex_groups g
                        LEFT JOIN splitex_members m ON m.group_id = g.id AND m.linked_user_id = ?
                        WHERE g.id = ? AND (g.user_id = ? OR m.linked_user_id = ?)""",
@@ -461,11 +611,11 @@ class SplitExDB:
             else:
                 self.base_db._execute(
                     cursor,
-                    "SELECT id, user_id, title, invite_token, is_settled, settled_at, created_at FROM splitex_groups WHERE id = ?",
+                    "SELECT id, user_id, title, invite_token, is_settled, settled_at, is_frozen, owner_is_member, created_at FROM splitex_groups WHERE id = ?",
                     (group_id,),
                 )
             row = cursor.fetchone()
-            return self._row_to_dict(row, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"]) if row else None
+            return self._row_to_dict(row, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "is_frozen", "owner_is_member", "created_at"]) if row else None
         except Exception:
             return None
 
@@ -475,11 +625,11 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                "SELECT id, user_id, title, invite_token, is_settled, settled_at, created_at FROM splitex_groups WHERE invite_token = ?",
+                "SELECT id, user_id, title, invite_token, is_settled, settled_at, is_frozen, owner_is_member, created_at FROM splitex_groups WHERE invite_token = ?",
                 ((invite_token or "").strip(),),
             )
             row = cursor.fetchone()
-            return self._row_to_dict(row, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "created_at"]) if row else None
+            return self._row_to_dict(row, ["id", "user_id", "title", "invite_token", "is_settled", "settled_at", "is_frozen", "owner_is_member", "created_at"]) if row else None
         except Exception:
             return None
 
@@ -512,10 +662,13 @@ class SplitExDB:
 
     # ==================== Members ====================
 
-    def add_member(self, group_id: int, name: str) -> Tuple[bool, str]:
+    def add_member(self, group_id: int, name: str, upi_id: Optional[str] = None) -> Tuple[bool, str]:
         clean_name = (name or "").strip()
         if not clean_name:
             return False, "Please enter a person's name."
+        clean_upi = (upi_id or "").strip() or None
+        if clean_upi and "@" not in clean_upi:
+            return False, "Please enter a valid UPI ID (e.g., name@okicici) or leave it blank."
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
@@ -528,8 +681,8 @@ class SplitExDB:
                 return False, f"'{clean_name}' is already added to this group."
             self.base_db._execute(
                 cursor,
-                "INSERT INTO splitex_members (group_id, name) VALUES (?, ?)",
-                (group_id, clean_name),
+                "INSERT INTO splitex_members (group_id, name, upi_id, member_role) VALUES (?, ?, ?, 'member')",
+                (group_id, clean_name, clean_upi),
             )
             self.base_db.conn.commit()
             return True, f"Added {clean_name}."
@@ -543,12 +696,12 @@ class SplitExDB:
             cursor = self.base_db.conn.cursor()
             self.base_db._execute(
                 cursor,
-                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, access_level, invite_link, created_at
+                """SELECT id, group_id, name, email, email_prefix, mobile_number, linked_user_id, has_full_access, access_level, invite_link, upi_id, member_role, created_at
                    FROM splitex_members WHERE group_id = ? ORDER BY id ASC""",
                 (group_id,),
             )
             return [
-                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "access_level", "invite_link", "created_at"])
+                self._row_to_dict(r, ["id", "group_id", "name", "email", "email_prefix", "mobile_number", "linked_user_id", "has_full_access", "access_level", "invite_link", "upi_id", "member_role", "created_at"])
                 for r in cursor.fetchall()
             ]
         except Exception:
@@ -605,16 +758,26 @@ class SplitExDB:
                 return m
         return None
 
-    def link_user_to_member(self, group_id: int, user_id: int, email: str, email_prefix: Optional[str] = None) -> None:
+    def link_user_to_member(self, group_id: int, user_id: int, email: str, email_prefix: Optional[str] = None, upi_id: Optional[str] = None) -> None:
         clean_email = (email or "").strip().lower()
         clean_prefix = (email_prefix or strip_email_domain(clean_email)).lower()
+        clean_upi = (upi_id or "").strip() or None
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
+            if clean_upi:
+                self.base_db._execute(cursor, "UPDATE splitex_users SET upi_id = ? WHERE id = ?", (clean_upi, user_id))
+            else:
+                u = self.get_user_by_id(user_id)
+                clean_upi = (u.get("upi_id") if u else None) or None
+
             members = self.get_members(group_id)
             target = None
             for m in members:
                 if m.get("linked_user_id") == user_id:
+                    if clean_upi and not m.get("upi_id"):
+                        self.base_db._execute(cursor, "UPDATE splitex_members SET upi_id = ? WHERE id = ?", (clean_upi, m["id"]))
+                        self.base_db.conn.commit()
                     return
                 if (m.get("email") or "").lower() == clean_email:
                     target = m
@@ -627,8 +790,13 @@ class SplitExDB:
             if target:
                 self.base_db._execute(
                     cursor,
-                    "UPDATE splitex_members SET linked_user_id = ?, email = COALESCE(email, ?), email_prefix = COALESCE(email_prefix, ?) WHERE id = ?",
-                    (user_id, clean_email, clean_prefix, target["id"]),
+                    """UPDATE splitex_members
+                       SET linked_user_id = ?,
+                           email = COALESCE(email, ?),
+                           email_prefix = COALESCE(email_prefix, ?),
+                           upi_id = COALESCE(?, upi_id)
+                       WHERE id = ?""",
+                    (user_id, clean_email, clean_prefix, clean_upi, target["id"]),
                 )
                 self.base_db.conn.commit()
         except Exception as e:
@@ -636,8 +804,8 @@ class SplitExDB:
             print(f"⚠️ link_user_to_member error: {e}")
 
     def set_member_access_level(self, member_id: int, group_id: int, level: str) -> bool:
-        """Set member access level to 'none', 'add', or 'full'."""
-        clean_level = level if level in ("none", "add", "full") else "none"
+        """Set member access level to 'none', 'add', 'edit', or 'full'."""
+        clean_level = level if level in ("none", "add", "edit", "full") else "none"
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
@@ -653,26 +821,100 @@ class SplitExDB:
             self.base_db.conn.rollback()
             return False
 
+    def set_member_role(self, member_id: int, group_id: int, role: str) -> bool:
+        """Delegate member_role: 'member', 'admin', or 'co_owner'."""
+        clean_role = role if role in ("member", "admin", "co_owner") else "member"
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            if clean_role in ("admin", "co_owner"):
+                full_val: Any = True if self.use_postgres else 1
+                self.base_db._execute(
+                    cursor,
+                    "UPDATE splitex_members SET member_role = ?, access_level = 'full', has_full_access = ? WHERE id = ? AND group_id = ?",
+                    (clean_role, full_val, member_id, group_id),
+                )
+            else:
+                self.base_db._execute(
+                    cursor,
+                    "UPDATE splitex_members SET member_role = 'member' WHERE id = ? AND group_id = ?",
+                    (member_id, group_id),
+                )
+            self.base_db.conn.commit()
+            return True
+        except Exception:
+            self.base_db.conn.rollback()
+            return False
+
+    def get_user_permissions(self, group_id: int, user_id: int, is_superadmin: bool = False) -> Dict[str, Any]:
+        """Compute complete role & permission flags for user_id in group_id."""
+        grp = self.get_group(group_id)
+        if not grp:
+            return {
+                "role": "none", "is_owner": False, "is_co_owner": False, "is_admin": False,
+                "is_frozen": False, "access_level": "none",
+                "can_delete_group": False, "can_freeze_expenses": False,
+                "can_manage_members": False, "can_delegate_co_owner": False,
+                "can_delegate_admin": False, "can_grant_access": False,
+                "can_add_expense": False, "can_edit_expense": False, "can_delete_expense": False,
+            }
+        is_frozen = bool(grp.get("is_frozen"))
+        is_owner = bool(is_superadmin or grp["user_id"] == user_id)
+        member_role = "none"
+        access_level = "none"
+        for m in self.get_members(group_id):
+            if m.get("linked_user_id") == user_id:
+                member_role = (m.get("member_role") or "member").lower()
+                lvl = (m.get("access_level") or "none").lower()
+                if lvl == "full" or bool(m.get("has_full_access")):
+                    access_level = "full"
+                elif lvl in ("edit", "add"):
+                    access_level = lvl
+                break
+
+        is_co_owner = (not is_owner) and (member_role == "co_owner")
+        is_admin = (not is_owner) and (not is_co_owner) and (member_role == "admin")
+        eff_role = "superadmin" if is_superadmin else ("owner" if is_owner else (member_role if member_role != "none" else "none"))
+
+        can_bypass_freeze = is_owner or is_co_owner
+        can_manage_members = is_owner or is_co_owner or is_admin
+
+        if is_frozen and not can_bypass_freeze:
+            can_add = False
+            can_edit = False
+            can_del = False
+        else:
+            can_add = is_owner or is_co_owner or is_admin or access_level in ("add", "edit", "full")
+            can_edit = is_owner or is_co_owner or is_admin or access_level in ("edit", "full")
+            can_del = is_owner or is_co_owner or is_admin or access_level == "full"
+
+        return {
+            "role": eff_role,
+            "is_owner": is_owner,
+            "is_co_owner": is_co_owner,
+            "is_admin": is_admin,
+            "is_frozen": is_frozen,
+            "access_level": "full" if (is_owner or is_co_owner or is_admin) else access_level,
+            "can_delete_group": is_owner,
+            "can_freeze_expenses": is_owner or is_co_owner,
+            "can_manage_members": can_manage_members,
+            "can_delegate_co_owner": is_owner,
+            "can_delegate_admin": is_owner or is_co_owner,
+            "can_grant_access": can_manage_members,
+            "can_add_expense": can_add,
+            "can_edit_expense": can_edit,
+            "can_delete_expense": can_del,
+        }
+
     def set_member_access(self, member_id: int, group_id: int, grant: bool) -> bool:
         return self.set_member_access_level(member_id, group_id, "full" if grant else "none")
 
     def get_user_access_level(self, group_id: int, user_id: int, is_superadmin: bool = False) -> str:
-        """Return 'full', 'add', or 'none' for user_id in group_id."""
-        if is_superadmin:
-            return "full"
-        grp = self.get_group(group_id)
-        if not grp:
+        """Return 'full', 'edit', 'add', or 'none' for user_id in group_id (respecting expense freeze)."""
+        perms = self.get_user_permissions(group_id, user_id, is_superadmin=is_superadmin)
+        if perms["is_frozen"] and not (perms["is_owner"] or perms["is_co_owner"]):
             return "none"
-        if grp["user_id"] == user_id:
-            return "full"
-        for m in self.get_members(group_id):
-            if m.get("linked_user_id") == user_id:
-                lvl = (m.get("access_level") or "none").lower()
-                if lvl == "full" or bool(m.get("has_full_access")):
-                    return "full"
-                if lvl == "add":
-                    return "add"
-        return "none"
+        return perms["access_level"]
 
     def user_has_full_access(self, group_id: int, user_id: int, is_superadmin: bool = False) -> bool:
         return self.get_user_access_level(group_id, user_id, is_superadmin=is_superadmin) == "full"
@@ -1000,3 +1242,154 @@ class SplitExDB:
             self.base_db.conn.rollback()
             print(f"⚠️ upsert_telegram_state error: {e}")
             return False
+
+    # ==================== Settlement Verification Workflow (Full & Partial) ====================
+
+    def get_user_member_ids(self, group_id: int, user_id: int) -> List[int]:
+        """Return all splitex_members.id in group_id linked to user_id."""
+        return [int(m["id"]) for m in self.get_members(group_id) if m.get("linked_user_id") == user_id]
+
+    def get_group_settlement_requests(self, group_id: int) -> Dict[Tuple[int, int], Dict[str, Any]]:
+        """Return active pending_verification settlement requests keyed by (from_member_id, to_member_id)."""
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """SELECT id, group_id, from_member_id, to_member_id, owed_amount, paid_amount, payment_method, upi_id, status, settlement_type, created_by_user_id, verified_by_user_id, created_at, verified_at
+                   FROM splitex_settlement_requests
+                   WHERE group_id = ? AND status = 'pending_verification'
+                   ORDER BY id DESC""",
+                (group_id,),
+            )
+            keys = [
+                "id", "group_id", "from_member_id", "to_member_id", "owed_amount", "paid_amount",
+                "payment_method", "upi_id", "status", "settlement_type",
+                "created_by_user_id", "verified_by_user_id", "created_at", "verified_at",
+            ]
+            out: Dict[Tuple[int, int], Dict[str, Any]] = {}
+            for r in cursor.fetchall():
+                d = self._row_to_dict(r, keys)
+                pair = (int(d["from_member_id"]), int(d["to_member_id"]))
+                if pair not in out:
+                    out[pair] = d
+            return out
+        except Exception as e:
+            print(f"⚠️ get_group_settlement_requests error: {e}")
+            return {}
+
+    def initiate_settlement_request(
+        self,
+        group_id: int,
+        from_member_id: int,
+        to_member_id: int,
+        owed_amount: float,
+        paid_amount: float,
+        payment_method: str,
+        upi_id: Optional[str] = None,
+        created_by_user_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """Record an offline or online (full or partial) settlement payment awaiting recipient verification."""
+        method = (payment_method or "offline").strip().lower()
+        if method not in ("offline", "online"):
+            return False, "Invalid payment method"
+        try:
+            owed_val = round(float(owed_amount), 2)
+            paid_val = round(float(paid_amount), 2)
+        except (TypeError, ValueError):
+            return False, "Invalid payment amount"
+        if paid_val <= 0 or paid_val > owed_val + 0.01:
+            return False, f"Paid amount must be between ₹0.01 and ₹{owed_val:,.2f}."
+        clean_upi = (upi_id or "").strip() or None
+        if method == "online" and (not clean_upi or "@" not in clean_upi):
+            return False, "Please enter a valid recipient UPI ID (e.g., name@okicici)."
+        try:
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """UPDATE splitex_settlement_requests
+                   SET status = 'superseded'
+                   WHERE group_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'pending_verification'""",
+                (group_id, from_member_id, to_member_id),
+            )
+            self.base_db._execute(
+                cursor,
+                """INSERT INTO splitex_settlement_requests
+                   (group_id, from_member_id, to_member_id, owed_amount, paid_amount, payment_method, upi_id, status, created_by_user_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_verification', ?)""",
+                (group_id, from_member_id, to_member_id, owed_val, paid_val, method, clean_upi, created_by_user_id),
+            )
+            if clean_upi:
+                self.base_db._execute(
+                    cursor,
+                    "UPDATE splitex_members SET upi_id = ? WHERE id = ? AND group_id = ? AND (upi_id IS NULL OR TRIM(upi_id) = '')",
+                    (clean_upi, to_member_id, group_id),
+                )
+            self.base_db.conn.commit()
+            return True, f"{method.capitalize()} payment of ₹{paid_val:,.2f} submitted for recipient verification."
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to initiate settlement: {e}"
+
+    def verify_and_settle_request(
+        self,
+        group_id: int,
+        from_member_id: int,
+        to_member_id: int,
+        settlement_type: str = "full",
+        verified_amount: Optional[float] = None,
+        verified_by_user_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """Receiver verifies receipt as 'full' or 'partial', recording the settlement and updating balances."""
+        stype = (settlement_type or "full").strip().lower()
+        if stype not in ("full", "partial"):
+            return False, "Invalid settlement type (must be 'full' or 'partial')."
+        try:
+            req_map = self.get_group_settlement_requests(group_id)
+            sreq = req_map.get((int(from_member_id), int(to_member_id)))
+            if not sreq:
+                return False, "No pending settlement request found for this transfer."
+
+            owed_val = round(float(sreq["owed_amount"]), 2)
+            paid_val = round(float(sreq["paid_amount"]), 2)
+            if stype == "full":
+                settle_amt = owed_val
+            else:
+                settle_amt = round(float(verified_amount if verified_amount is not None else paid_val), 2)
+                if settle_amt <= 0 or settle_amt > owed_val + 0.01:
+                    return False, f"Partial amount must be between ₹0.01 and ₹{owed_val:,.2f}."
+
+            members = {int(m["id"]): m["name"] for m in self.get_members(group_id)}
+            from_name = members.get(int(from_member_id), str(from_member_id))
+            to_name = members.get(int(to_member_id), str(to_member_id))
+            tag = "Full" if stype == "full" else "Partial"
+
+            ok, msg = self.add_expense(
+                group_id=group_id,
+                expense_date=datetime.now().strftime("%Y-%m-%d"),
+                reason=f"Settlement ({tag}): {from_name} -> {to_name}",
+                amount=settle_amt,
+                paid_by_member_id=int(from_member_id),
+                split_type="exact",
+                splits={int(to_member_id): settle_amt},
+                is_settlement=True,
+            )
+            if not ok:
+                return False, msg
+
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """UPDATE splitex_settlement_requests
+                   SET status = 'settled', settlement_type = ?, paid_amount = ?, verified_by_user_id = ?, verified_at = CURRENT_TIMESTAMP
+                   WHERE id = ?""",
+                (stype, settle_amt, verified_by_user_id, sreq["id"]),
+            )
+            self.base_db.conn.commit()
+            self.check_and_auto_settle_group(group_id)
+            return True, f"Verified & recorded {tag.lower()} settlement of ₹{settle_amt:,.2f}."
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to verify settlement: {e}"

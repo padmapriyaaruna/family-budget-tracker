@@ -281,14 +281,21 @@ def _render_auth(sdb: SplitExDB, base_db: Any, invite_group: Optional[Dict[str, 
             with st.form("splitex_signup_form"):
                 name = st.text_input("Name (optional)", placeholder="e.g. Karthik", key="splitex_reg_name")
                 email = st.text_input("Email ID", value=prefill_email, placeholder="you@example.com", key="splitex_reg_email")
+                upi_label = "UPI ID * (Required to receive/settle payments)" if invite_group else "UPI ID (Optional)"
+                upi_id = st.text_input(upi_label, placeholder="e.g. name@okicici", key="splitex_reg_upi")
                 password = st.text_input("Password", type="password", key="splitex_reg_pwd")
                 confirm = st.text_input("Confirm Password", type="password", key="splitex_reg_confirm")
                 submitted = st.form_submit_button("Create Account", use_container_width=True)
                 if submitted:
+                    clean_upi = (upi_id or "").strip()
                     if password != confirm:
                         st.error("Passwords do not match.")
+                    elif invite_group and (not clean_upi or "@" not in clean_upi):
+                        st.error("Please enter a valid UPI ID (e.g. name@okicici) to register via invite link.")
+                    elif clean_upi and "@" not in clean_upi:
+                        st.error("Please enter a valid UPI ID (e.g. name@okicici) or leave it blank.")
                     else:
-                        ok, res = sdb.register_user(email, password, name)
+                        ok, res = sdb.register_user(email, password, name, upi_id=clean_upi or None)
                         if ok:
                             st.session_state.splitex_user = res
                             st.session_state.splitex_is_superadmin = False
@@ -298,6 +305,7 @@ def _render_auth(sdb: SplitExDB, base_db: Any, invite_group: Optional[Dict[str, 
                                     res["id"],
                                     res["email"],
                                     email_prefix=st.session_state.get("splitex_invite_user_prefix"),
+                                    upi_id=clean_upi,
                                 )
                                 st.session_state.splitex_group_id = invite_group["id"]
                                 st.session_state.splitex_readonly_mode = False
@@ -376,9 +384,32 @@ def _render_group_selector(sdb: SplitExDB, user_id: int, is_superadmin: bool = F
                 placeholder="e.g., Goa Trip, Team Lunch, Flatmates Dec",
                 key="splitex_new_title",
             )
+            owner_mode = st.radio(
+                "Owner Participation",
+                options=["Also Join as Member", "Manage Group Only"],
+                horizontal=True,
+                key="splitex_owner_mode",
+            )
+            cur_user = st.session_state.get("splitex_user") or {}
+            owner_upi = st.text_input(
+                "Your UPI ID (Required if joining as member)",
+                value=cur_user.get("upi_id") or "",
+                placeholder="e.g. name@okicici",
+                key="splitex_owner_upi",
+            )
             if st.form_submit_button("Create / Continue", use_container_width=True, type="primary"):
-                ok, res = sdb.create_group(user_id, title)
+                join_flag = (owner_mode == "Also Join as Member")
+                ok, res = sdb.create_group(
+                    user_id,
+                    title,
+                    join_as_member=join_flag,
+                    owner_upi_id=owner_upi,
+                    owner_name=cur_user.get("name"),
+                )
                 if ok:
+                    if join_flag and owner_upi:
+                        cur_user["upi_id"] = owner_upi.strip()
+                        st.session_state.splitex_user = cur_user
                     st.session_state.splitex_group_id = res["id"]
                     st.session_state.splitex_edit_expense_id = None
                     st.rerun()
@@ -412,24 +443,26 @@ def _render_group_selector(sdb: SplitExDB, user_id: int, is_superadmin: bool = F
 def _render_people_section(
     sdb: SplitExDB,
     group: Dict[str, Any],
-    is_creator_or_sa: bool,
+    perms: Dict[str, Any],
     readonly: bool,
 ) -> List[Dict[str, Any]]:
     group_id = group["id"]
     st.subheader("Step 2: People (Participants)")
     members = sdb.get_members(group_id)
 
-    if is_creator_or_sa and not readonly:
+    if perms["can_manage_members"] and not readonly:
         with st.form("splitex_add_person_form", clear_on_submit=True):
-            c1, c2 = st.columns([3, 1])
+            c1, c2, c3 = st.columns([2.2, 2, 1])
             with c1:
                 person_name = st.text_input("Person Name", placeholder="e.g., Ravi, Karthik, Priya", key="splitex_person_input")
             with c2:
+                person_upi = st.text_input("UPI ID (Optional)", placeholder="e.g., ravi@okicici", key="splitex_person_upi_input")
+            with c3:
                 st.write("")
                 st.write("")
                 added = st.form_submit_button("Add Person", use_container_width=True)
             if added:
-                ok, msg = sdb.add_member(group_id, person_name)
+                ok, msg = sdb.add_member(group_id, person_name, upi_id=person_upi)
                 if ok:
                     st.rerun()
                 else:
@@ -439,72 +472,115 @@ def _render_people_section(
         chips_html = "".join(f'<span class="splitex-chip">👤 {m["name"]}</span>' for m in members)
         st.markdown(chips_html, unsafe_allow_html=True)
 
-        if is_creator_or_sa and not readonly:
+        if perms["can_manage_members"] and not readonly:
             st.markdown("")
             for m in members:
-                mc1, mc2, mc3, mc4, mc5 = st.columns([3, 1.5, 1.8, 1.8, 1])
+                mc1, mc2, mc3, mc4, mc5 = st.columns([2.8, 1.4, 2.0, 2.0, 1.0])
                 linked_uid = m.get("linked_user_id")
+                m_role = (m.get("member_role") or "member").lower()
+                is_owner_row = (linked_uid == group["user_id"] or m_role == "owner")
                 cur_lvl = (m.get("access_level") or ("full" if bool(m.get("has_full_access")) else "none")).lower()
-                status_txt = ""
-                if linked_uid:
+
+                role_badge = ""
+                if is_owner_row:
+                    role_badge = " — 👑 Owner"
+                elif m_role == "co_owner":
+                    role_badge = " — 🤝 Co-Owner"
+                elif m_role == "admin":
+                    role_badge = " — 🛡️ Admin"
+                elif linked_uid:
                     if cur_lvl == "full":
-                        status_txt = " — 🟢 Full Access"
+                        role_badge = " — 🟢 Full Access"
+                    elif cur_lvl == "edit":
+                        role_badge = " — 🟣 Add & Edit"
                     elif cur_lvl == "add":
-                        status_txt = " — 🔵 Add Access"
+                        role_badge = " — 🔵 Add Only"
                     else:
-                        status_txt = " — 🟡 View Only"
+                        role_badge = " — 🟡 View Only"
+
                 email_txt = f" (`{m['email']}`)" if m.get("email") else ""
-                mc1.write(f"👤 **{m['name']}**{email_txt}{status_txt}")
+                upi_txt = f" | UPI: `{m['upi_id']}`" if m.get("upi_id") else ""
+                mc1.write(f"👤 **{m['name']}**{email_txt}{upi_txt}{role_badge}")
 
                 with mc2:
-                    saved_url = m.get("invite_link")
-                    if not saved_url and m.get("email_prefix") and group.get("invite_token"):
-                        saved_url = f"{_get_app_base_url()}/?splitex_invite={group['invite_token']}&user={m['email_prefix']}"
-                    has_saved_link = bool(saved_url)
-                    link_btn_label = "🔁 Resend Link" if has_saved_link else "📤 Send Link"
-                    if st.button(link_btn_label, key=f"splitex_send_link_btn_{m['id']}", use_container_width=True):
-                        st.session_state.splitex_send_link_member_id = m["id"]
-                        if has_saved_link and m.get("mobile_number"):
-                            msg_text = (
-                                f"Hi {m['name']}, you've been added to '{group['title']}' on SplitEx. "
-                                f"Sign in or register to view/manage shared expenses here: {saved_url}"
-                            )
-                            st.session_state.splitex_last_wa_info = {
-                                "invite_url": saved_url,
-                                "wa_url": f"https://wa.me/91{m['mobile_number']}?text={quote(msg_text)}",
-                                "member_name": m["name"],
-                            }
-                        else:
-                            st.session_state.splitex_last_wa_info = None
-                        st.rerun()
+                    if not is_owner_row:
+                        saved_url = m.get("invite_link")
+                        if not saved_url and m.get("email_prefix") and group.get("invite_token"):
+                            saved_url = f"{_get_app_base_url()}/?splitex_invite={group['invite_token']}&user={m['email_prefix']}"
+                        has_saved_link = bool(saved_url)
+                        link_btn_label = "🔁 Resend Link" if has_saved_link else "📤 Send Link"
+                        if st.button(link_btn_label, key=f"splitex_send_link_btn_{m['id']}", use_container_width=True):
+                            st.session_state.splitex_send_link_member_id = m["id"]
+                            if has_saved_link and m.get("mobile_number"):
+                                msg_text = (
+                                    f"Hi {m['name']}, you've been added to '{group['title']}' on SplitEx. "
+                                    f"Sign in or register to view/manage shared expenses here: {saved_url}"
+                                )
+                                st.session_state.splitex_last_wa_info = {
+                                    "invite_url": saved_url,
+                                    "wa_url": f"https://wa.me/91{m['mobile_number']}?text={quote(msg_text)}",
+                                    "member_name": m["name"],
+                                }
+                            else:
+                                st.session_state.splitex_last_wa_info = None
+                            st.rerun()
 
                 with mc3:
-                    if linked_uid and cur_lvl != "add":
-                        if st.button("➕ Grant Add Access", key=f"splitex_grant_add_{m['id']}", use_container_width=True):
-                            sdb.set_member_access_level(m["id"], group_id, "add")
-                            st.rerun()
-                    elif linked_uid and cur_lvl == "add":
-                        if st.button("Revoke", key=f"splitex_revoke_add_{m['id']}", use_container_width=True):
-                            sdb.set_member_access_level(m["id"], group_id, "none")
+                    if linked_uid and not is_owner_row and m_role not in ("admin", "co_owner") and perms["can_grant_access"]:
+                        lvl_labels = {
+                            "none": "View Only",
+                            "add": "Add Expense Only",
+                            "edit": "Add & Edit Expenses",
+                            "full": "Full Access",
+                        }
+                        lvl_keys = list(lvl_labels.keys())
+                        cur_idx = lvl_keys.index(cur_lvl) if cur_lvl in lvl_keys else 0
+                        chosen_lvl = st.selectbox(
+                            "Access",
+                            options=lvl_keys,
+                            index=cur_idx,
+                            format_func=lambda k: lvl_labels[k],
+                            key=f"splitex_acc_sel_{m['id']}",
+                            label_visibility="collapsed",
+                        )
+                        if chosen_lvl != cur_lvl:
+                            sdb.set_member_access_level(m["id"], group_id, chosen_lvl)
                             st.rerun()
 
                 with mc4:
-                    if linked_uid and cur_lvl != "full":
-                        if st.button("✅ Grant Full Access", key=f"splitex_grant_full_{m['id']}", use_container_width=True, type="primary"):
-                            sdb.set_member_access_level(m["id"], group_id, "full")
-                            st.rerun()
-                    elif linked_uid and cur_lvl == "full":
-                        if st.button("Revoke", key=f"splitex_revoke_full_{m['id']}", use_container_width=True):
-                            sdb.set_member_access_level(m["id"], group_id, "none")
-                            st.rerun()
+                    if linked_uid and not is_owner_row:
+                        if perms["can_delegate_co_owner"]:
+                            role_opts = ["member", "admin", "co_owner"]
+                            role_names = {"member": "Member", "admin": "🛡️ Admin", "co_owner": "🤝 Co-Owner"}
+                        elif perms["can_delegate_admin"] and m_role != "co_owner":
+                            role_opts = ["member", "admin"]
+                            role_names = {"member": "Member", "admin": "🛡️ Admin"}
+                        else:
+                            role_opts = []
+                            role_names = {}
+
+                        if role_opts:
+                            r_idx = role_opts.index(m_role) if m_role in role_opts else 0
+                            chosen_role = st.selectbox(
+                                "Role",
+                                options=role_opts,
+                                index=r_idx,
+                                format_func=lambda k: role_names[k],
+                                key=f"splitex_role_sel_{m['id']}",
+                                label_visibility="collapsed",
+                            )
+                            if chosen_role != m_role:
+                                sdb.set_member_role(m["id"], group_id, chosen_role)
+                                st.rerun()
 
                 with mc5:
-                    if st.button("Remove", key=f"splitex_rm_m_{m['id']}", use_container_width=True):
-                        ok, msg = sdb.delete_member(m["id"], group_id)
-                        if ok:
-                            st.rerun()
-                        else:
-                            st.warning(msg)
+                    if not is_owner_row:
+                        if st.button("Remove", key=f"splitex_rm_m_{m['id']}", use_container_width=True):
+                            ok, msg = sdb.delete_member(m["id"], group_id)
+                            if ok:
+                                st.rerun()
+                            else:
+                                st.warning(msg)
 
             target_mid = st.session_state.get("splitex_send_link_member_id")
             target_member = next((x for x in members if x["id"] == target_mid), None)
@@ -701,29 +777,109 @@ def _render_dashboard(
                     sdb.mark_group_settled(group_id)
                     st.rerun()
         else:
+            from urllib.parse import quote as _url_quote
+            u = st.session_state.get("splitex_user") or {}
+            uid = u.get("id")
+            user_member_ids = sdb.get_user_member_ids(group_id, uid) if uid else []
+            req_map = sdb.get_group_settlement_requests(group_id)
+            member_upi_map = {int(m["id"]): (m.get("upi_id") or "") for m in members}
+
             for idx, t in enumerate(transfers):
-                if can_edit:
-                    tc1, tc2 = st.columns([3, 1])
-                    tc1.info(f"**{t['from_name']}** owes **{t['to_name']}** `₹{t['amount']:,.2f}`")
-                    if tc2.button("Settle Up", key=f"splitex_settle_{group_id}_{idx}", use_container_width=True):
-                        ok, msg = sdb.add_expense(
-                            group_id=group_id,
-                            expense_date=date.today().strftime("%Y-%m-%d"),
-                            reason=f"Settlement: {t['from_name']} -> {t['to_name']}",
-                            amount=t["amount"],
-                            paid_by_member_id=t["from_id"],
-                            split_type="exact",
-                            splits={t["to_id"]: t["amount"]},
-                            is_settlement=True,
-                        )
-                        if ok:
-                            sdb.check_and_auto_settle_group(group_id)
-                            st.success(f"Recorded settlement of ₹{t['amount']:,.2f}!")
-                            st.rerun()
-                        else:
-                            st.error(msg)
-                else:
-                    st.info(f"**{t['from_name']}** owes **{t['to_name']}** `₹{t['amount']:,.2f}`")
+                from_id = int(t["from_id"])
+                to_id = int(t["to_id"])
+                owed_amt = round(float(t["amount"]), 2)
+                is_payer = from_id in user_member_ids
+                is_recipient = to_id in user_member_ids
+                sreq = req_map.get((from_id, to_id))
+                req_status = sreq["status"] if sreq else None
+
+                st.info(f"**{t['from_name']}** owes **{t['to_name']}** `₹{owed_amt:,.2f}`")
+
+                if is_recipient or (is_creator_or_sa and not is_payer):
+                    if req_status == "pending_verification":
+                        paid_amt = float(sreq["paid_amount"])
+                        method_lbl = "Offline / Cash" if sreq["payment_method"] == "offline" else "Online (UPI)"
+                        st.caption(f"📩 {method_lbl} payment of `₹{paid_amt:,.2f}` submitted by **{t['from_name']}** — verify receipt:")
+                        vc1, vc2 = st.columns(2)
+                        if vc1.button("✅ Fully Settled", key=f"splitex_verify_full_{group_id}_{idx}", use_container_width=True, type="primary"):
+                            ok, msg = sdb.verify_and_settle_request(
+                                group_id, from_id, to_id, settlement_type="full", verified_by_user_id=uid
+                            )
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                        if vc2.button(f"➗ Partially Settled (₹{paid_amt:,.2f})", key=f"splitex_verify_part_{group_id}_{idx}", use_container_width=True):
+                            ok, msg = sdb.verify_and_settle_request(
+                                group_id, from_id, to_id, settlement_type="partial", verified_amount=paid_amt, verified_by_user_id=uid
+                            )
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    else:
+                        st.caption(f"⏳ Waiting for **{t['from_name']}** to initiate Settle Up.")
+                elif is_payer:
+                    if req_status == "pending_verification":
+                        paid_amt = float(sreq["paid_amount"])
+                        method_lbl = "Offline / Cash" if sreq["payment_method"] == "offline" else "Online (UPI)"
+                        st.caption(f"⏳ {method_lbl} payment of `₹{paid_amt:,.2f}` submitted — awaiting verification from **{t['to_name']}**.")
+                    else:
+                        open_key = f"splitex_open_settle_{group_id}_{from_id}_{to_id}"
+                        if st.button("Settle Up", key=f"splitex_settle_{group_id}_{idx}", use_container_width=True):
+                            st.session_state[open_key] = not st.session_state.get(open_key, False)
+                        if st.session_state.get(open_key, False):
+                            pay_amt = st.number_input(
+                                "Amount Paying (₹)",
+                                min_value=0.01,
+                                max_value=owed_amt,
+                                value=owed_amt,
+                                step=10.0,
+                                format="%.2f",
+                                key=f"splitex_pay_amt_{group_id}_{idx}",
+                            )
+                            pc1, pc2 = st.columns(2)
+                            if pc1.button("💵 Offline / Cash", key=f"splitex_offline_{group_id}_{idx}", use_container_width=True):
+                                ok, msg = sdb.initiate_settlement_request(
+                                    group_id, from_id, to_id, owed_amt, pay_amt, "offline", created_by_user_id=uid
+                                )
+                                if ok:
+                                    st.session_state[open_key] = False
+                                    st.success(msg)
+                                    st.rerun()
+                                else:
+                                    st.error(msg)
+                            default_upi = member_upi_map.get(to_id, "")
+                            upi_input = pc2.text_input(
+                                f"{t['to_name']}'s UPI ID",
+                                value=default_upi,
+                                placeholder="e.g. name@okicici",
+                                key=f"splitex_upi_{group_id}_{idx}",
+                            )
+                            if pc2.button("📱 Online (UPI QR / Link)", key=f"splitex_online_{group_id}_{idx}", use_container_width=True):
+                                clean_upi = (upi_input or "").strip()
+                                ok, msg = sdb.initiate_settlement_request(
+                                    group_id, from_id, to_id, owed_amt, pay_amt, "online", upi_id=clean_upi, created_by_user_id=uid
+                                )
+                                if ok:
+                                    upi_url = (
+                                        f"upi://pay?pa={_url_quote(clean_upi)}"
+                                        f"&pn={_url_quote(t['to_name'])}"
+                                        f"&am={float(pay_amt):.2f}"
+                                        f"&cu=INR"
+                                        f"&tn={_url_quote('SplitEx Settlement')}"
+                                    )
+                                    st.session_state[f"splitex_upi_url_{group_id}_{idx}"] = upi_url
+                                    st.success("Online payment initiated! Scan QR or open UPI link below.")
+                                else:
+                                    st.error(msg)
+                            saved_upi_url = st.session_state.get(f"splitex_upi_url_{group_id}_{idx}")
+                            if saved_upi_url:
+                                qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=200x200&data={_url_quote(saved_upi_url, safe='')}"
+                                st.image(qr_url, caption=f"Scan to pay ₹{pay_amt:,.2f} to {t['to_name']}", width=200)
+                                st.markdown(f"[📲 Open in UPI App]({saved_upi_url})")
 
     st.markdown("---")
     st.subheader("🧾 Expense History")
@@ -872,20 +1028,37 @@ def render_splitex_app(base_db: Any) -> None:
     if group_id:
         grp = sdb.get_group(group_id, user_id=None if is_sa else user["id"])
         if grp:
-            is_creator_or_sa = is_sa or (grp["user_id"] == user["id"])
-            access_level = sdb.get_user_access_level(group_id, user["id"], is_superadmin=is_sa)
-            can_add = access_level in ("add", "full")
-            can_edit = (access_level == "full")
+            perms = sdb.get_user_permissions(group_id, user["id"], is_superadmin=is_sa)
+            is_creator_or_sa = perms["is_owner"] or perms["is_co_owner"]
+            can_add = perms["can_add_expense"]
+            can_edit = perms["can_edit_expense"]
             st.markdown("---")
             settled_txt = " *(🔒 Settled)*" if bool(grp.get("is_settled")) else ""
-            hc1, hc2 = st.columns([4, 1.5])
+            frozen_txt = " *(❄️ Expenses Frozen)*" if perms["is_frozen"] else ""
+            hc1, hc2, hc3, hc4 = st.columns([3.2, 1.4, 1.4, 1.2])
             with hc1:
-                st.markdown(f"### 📁 Active Group: **{grp['title']}**{settled_txt}")
+                st.markdown(f"### 📁 Active Group: **{grp['title']}**{settled_txt}{frozen_txt}")
             with hc2:
                 if st.button("👁️ Read Only Link", key=f"splitex_ro_link_btn_{group_id}", use_container_width=True):
                     cur_ro = st.session_state.get("splitex_show_ro_link_group_id")
                     st.session_state.splitex_show_ro_link_group_id = None if cur_ro == group_id else group_id
                     st.rerun()
+            with hc3:
+                if perms["can_freeze_expenses"]:
+                    freeze_lbl = "🔓 Unfreeze" if perms["is_frozen"] else "❄️ Freeze Expenses"
+                    if st.button(freeze_lbl, key=f"splitex_freeze_btn_{group_id}", use_container_width=True):
+                        sdb.set_group_frozen(group_id, not perms["is_frozen"])
+                        st.rerun()
+            with hc4:
+                if perms["can_delete_group"]:
+                    if st.button("🗑️ Delete Group", key=f"splitex_del_grp_btn_{group_id}", use_container_width=True):
+                        ok, msg = sdb.delete_group(group_id, user["id"], is_superadmin=is_sa)
+                        if ok:
+                            st.session_state.splitex_group_id = None
+                            st.success(msg)
+                            st.rerun()
+                        else:
+                            st.error(msg)
 
             if st.session_state.get("splitex_show_ro_link_group_id") == group_id and grp.get("invite_token"):
                 ro_url = f"{_get_app_base_url()}/?splitex_invite={grp['invite_token']}&mode=readonly"
@@ -896,12 +1069,14 @@ def render_splitex_app(base_db: Any) -> None:
                     st.code(ro_url, language="text")
                     st.link_button("📲 Share Read-Only via WhatsApp", ro_wa_url, use_container_width=True)
 
-            if access_level == "none":
-                st.warning("👁️ **View-Only Access:** You can view all expenses and balances. Ask the Group Creator for **Grant Add Access** or **Grant Full Access**.")
-            elif access_level == "add":
+            if perms["is_frozen"] and not (perms["is_owner"] or perms["is_co_owner"]):
+                st.warning("❄️ **Expenses Frozen:** The Group Owner has frozen expenses. Only the Owner/Co-Owner can add or edit until unfrozen.")
+            elif perms["access_level"] == "none" and not is_creator_or_sa:
+                st.warning("👁️ **View-Only Access:** You can view all expenses and balances.")
+            elif perms["access_level"] == "add":
                 st.info("🔵 **Add-Only Access:** You can add new expenses, but cannot edit or delete existing expenses.")
 
-            members = _render_people_section(sdb, grp, is_creator_or_sa=is_creator_or_sa, readonly=not can_edit)
+            members = _render_people_section(sdb, grp, perms=perms, readonly=not (perms["can_manage_members"] and not (perms["is_frozen"] and not (perms["is_owner"] or perms["is_co_owner"]))))
             if len(members) >= 2:
                 if can_add:
                     st.markdown("---")

@@ -68,6 +68,12 @@ class SplitExRegisterReq(BaseModel):
     email: str
     password: str
     name: Optional[str] = None
+    upi_id: Optional[str] = None
+    via_invite: bool = False
+
+
+class SplitExUpiUpdateReq(BaseModel):
+    upi_id: str
 
 
 class SplitExLoginReq(BaseModel):
@@ -90,10 +96,13 @@ class SplitExResetReq(BaseModel):
 
 class SplitExGroupReq(BaseModel):
     title: str
+    join_as_member: bool = True
+    owner_upi_id: Optional[str] = None
 
 
 class SplitExMemberReq(BaseModel):
     name: str
+    upi_id: Optional[str] = None
 
 
 class SplitExInviteReq(BaseModel):
@@ -102,7 +111,15 @@ class SplitExInviteReq(BaseModel):
 
 
 class SplitExAccessReq(BaseModel):
-    access_level: str  # 'none', 'add', 'full'
+    access_level: str  # 'none', 'add', 'edit', 'full'
+
+
+class SplitExRoleReq(BaseModel):
+    member_role: str  # 'member', 'admin', 'co_owner'
+
+
+class SplitExFreezeReq(BaseModel):
+    is_frozen: bool
 
 
 class SplitExExpenseReq(BaseModel):
@@ -123,8 +140,25 @@ class SplitExSettleReq(BaseModel):
     to_name: Optional[str] = None
 
 
+class SplitExSettleInitiateReq(BaseModel):
+    from_id: int
+    to_id: int
+    owed_amount: float
+    paid_amount: float
+    payment_method: str  # 'offline' | 'online'
+    upi_id: Optional[str] = None
+
+
+class SplitExSettleVerifyReq(BaseModel):
+    from_id: int
+    to_id: int
+    settlement_type: str = "full"  # 'full' | 'partial'
+    verified_amount: Optional[float] = None
+
+
 class SplitExLinkInviteReq(BaseModel):
     email_prefix: Optional[str] = None
+    upi_id: Optional[str] = None
 
 
 # ==================== Auth Routes ====================
@@ -132,11 +166,27 @@ class SplitExLinkInviteReq(BaseModel):
 @router.post("/auth/register")
 def splitex_register(req: SplitExRegisterReq):
     sdb = _get_sdb()
-    ok, res = sdb.register_user(req.email, req.password, req.name)
+    clean_upi = (req.upi_id or "").strip() or None
+    if req.via_invite and (not clean_upi or "@" not in clean_upi):
+        raise HTTPException(status_code=400, detail="Valid UPI ID (e.g., name@okicici) is mandatory when registering via invite link.")
+    if clean_upi and "@" not in clean_upi:
+        raise HTTPException(status_code=400, detail="Please enter a valid UPI ID (e.g., name@okicici).")
+    ok, res = sdb.register_user(req.email, req.password, req.name, upi_id=clean_upi)
     if not ok:
         raise HTTPException(status_code=400, detail=res)
     token = _create_splitex_jwt(res["id"], res["email"], res.get("name") or res["email"], is_superadmin=False)
     return {"status": "success", "data": {"token": token, "user": {**res, "is_superadmin": False}}}
+
+
+@router.put("/auth/upi")
+def splitex_update_upi(req: SplitExUpiUpdateReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    if current.get("is_superadmin"):
+        raise HTTPException(status_code=400, detail="SuperAdmin does not have a personal UPI profile")
+    ok, msg = sdb.update_user_upi(current["splitex_user_id"], req.upi_id)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "success", "message": msg, "upi_id": req.upi_id.strip()}
 
 
 @router.post("/auth/login")
@@ -206,10 +256,38 @@ def splitex_create_group(req: SplitExGroupReq, current: Dict[str, Any] = Depends
     sdb = _get_sdb()
     if current.get("is_superadmin"):
         raise HTTPException(status_code=400, detail="Sign in as a SplitEx user to create a personal group")
-    ok, res = sdb.create_group(current["splitex_user_id"], req.title)
+    ok, res = sdb.create_group(
+        current["splitex_user_id"],
+        req.title,
+        join_as_member=req.join_as_member,
+        owner_upi_id=req.owner_upi_id,
+        owner_name=current.get("name"),
+    )
     if not ok:
         raise HTTPException(status_code=400, detail=res)
     return {"status": "success", "data": res}
+
+
+@router.delete("/groups/{group_id}")
+def splitex_delete_group(group_id: int, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    ok, msg = sdb.delete_group(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not ok:
+        raise HTTPException(status_code=403, detail=msg)
+    return {"status": "success", "message": msg}
+
+
+@router.post("/groups/{group_id}/freeze")
+def splitex_toggle_freeze(group_id: int, req: SplitExFreezeReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not perms["can_freeze_expenses"]:
+        raise HTTPException(status_code=403, detail="Only the Group Owner or Co-Owner can freeze/unfreeze expenses")
+    if not sdb.set_group_frozen(group_id, req.is_frozen):
+        raise HTTPException(status_code=400, detail="Failed to update freeze state")
+    return {"status": "success", "is_frozen": req.is_frozen}
 
 
 @router.get("/groups/{group_id}")
@@ -224,7 +302,17 @@ def splitex_get_group_detail(group_id: int, current: Dict[str, Any] = Depends(_v
     expenses = sdb.get_group_expenses(group_id)
     summary = compute_member_balances(members, expenses)
     transfers = simplify_debts(members, expenses)
-    access_level = sdb.get_user_access_level(group_id, uid, is_superadmin=is_sa)
+    perms = sdb.get_user_permissions(group_id, uid, is_superadmin=is_sa)
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    req_map = sdb.get_group_settlement_requests(group_id)
+    member_upi_map = {int(m["id"]): m.get("upi_id") for m in members}
+    for t in transfers:
+        pair = (int(t["from_id"]), int(t["to_id"]))
+        sreq = req_map.get(pair)
+        t["to_upi_id"] = (sreq.get("upi_id") if sreq else None) or member_upi_map.get(int(t["to_id"]))
+        t["settlement_status"] = sreq["status"] if sreq else None
+        t["payment_method"] = sreq["payment_method"] if sreq else None
+        t["paid_amount"] = float(sreq["paid_amount"]) if sreq else None
     ro_url = f"{_get_app_base_url()}/?splitex_invite={grp['invite_token']}&mode=readonly" if grp.get("invite_token") else ""
     return {
         "status": "success",
@@ -234,8 +322,10 @@ def splitex_get_group_detail(group_id: int, current: Dict[str, Any] = Depends(_v
             "expenses": expenses,
             "summary": summary,
             "transfers": transfers,
-            "access_level": access_level,
-            "is_creator_or_sa": is_sa or (grp["user_id"] == uid),
+            "access_level": perms["access_level"],
+            "permissions": perms,
+            "current_user_member_ids": user_member_ids,
+            "is_creator_or_sa": perms["is_owner"],
             "readonly_link": ro_url,
         },
     }
@@ -245,10 +335,10 @@ def splitex_get_group_detail(group_id: int, current: Dict[str, Any] = Depends(_v
 def splitex_add_member(group_id: int, req: SplitExMemberReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
-    grp = sdb.get_group(group_id, user_id=None if is_sa else current["splitex_user_id"])
-    if not grp or (not is_sa and grp["user_id"] != current["splitex_user_id"]):
-        raise HTTPException(status_code=403, detail="Only the group creator or SuperAdmin can add members")
-    ok, msg = sdb.add_member(group_id, req.name)
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not perms["can_manage_members"]:
+        raise HTTPException(status_code=403, detail="Only Owner, Co-Owner, or Admin can add members")
+    ok, msg = sdb.add_member(group_id, req.name, upi_id=req.upi_id)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "success", "message": msg}
@@ -258,9 +348,9 @@ def splitex_add_member(group_id: int, req: SplitExMemberReq, current: Dict[str, 
 def splitex_delete_member(group_id: int, member_id: int, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
-    grp = sdb.get_group(group_id, user_id=None if is_sa else current["splitex_user_id"])
-    if not grp or (not is_sa and grp["user_id"] != current["splitex_user_id"]):
-        raise HTTPException(status_code=403, detail="Only the group creator or SuperAdmin can remove members")
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not perms["can_manage_members"]:
+        raise HTTPException(status_code=403, detail="Only Owner, Co-Owner, or Admin can remove members")
     ok, msg = sdb.delete_member(member_id, group_id)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
@@ -271,9 +361,10 @@ def splitex_delete_member(group_id: int, member_id: int, current: Dict[str, Any]
 def splitex_invite_member(group_id: int, member_id: int, req: SplitExInviteReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
     grp = sdb.get_group(group_id, user_id=None if is_sa else current["splitex_user_id"])
-    if not grp or (not is_sa and grp["user_id"] != current["splitex_user_id"]):
-        raise HTTPException(status_code=403, detail="Only the group creator or SuperAdmin can send invite links")
+    if not grp or not perms["can_manage_members"]:
+        raise HTTPException(status_code=403, detail="Only Owner, Co-Owner, or Admin can send invite links")
     ok, res = sdb.save_member_invite_contact(member_id, group_id, req.email, req.mobile_number, app_base_url=_get_app_base_url())
     if not ok:
         raise HTTPException(status_code=400, detail=res)
@@ -288,12 +379,27 @@ def splitex_invite_member(group_id: int, member_id: int, req: SplitExInviteReq, 
 def splitex_set_access(group_id: int, member_id: int, req: SplitExAccessReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
-    grp = sdb.get_group(group_id, user_id=None if is_sa else current["splitex_user_id"])
-    if not grp or (not is_sa and grp["user_id"] != current["splitex_user_id"]):
-        raise HTTPException(status_code=403, detail="Only the group creator or SuperAdmin can grant access")
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not perms["can_grant_access"]:
+        raise HTTPException(status_code=403, detail="Only Owner, Co-Owner, or Admin can grant member access")
     if not sdb.set_member_access_level(member_id, group_id, req.access_level):
         raise HTTPException(status_code=400, detail="Failed to update access level")
     return {"status": "success", "access_level": req.access_level}
+
+
+@router.put("/groups/{group_id}/members/{member_id}/role")
+def splitex_set_role(group_id: int, member_id: int, req: SplitExRoleReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    target_role = (req.member_role or "member").strip().lower()
+    if target_role == "co_owner" and not perms["can_delegate_co_owner"]:
+        raise HTTPException(status_code=403, detail="Only the Group Owner can delegate Co-Owner")
+    if target_role in ("admin", "member") and not perms["can_delegate_admin"]:
+        raise HTTPException(status_code=403, detail="Only Owner or Co-Owner can delegate Admin role")
+    if not sdb.set_member_role(member_id, group_id, target_role):
+        raise HTTPException(status_code=400, detail="Failed to update member role")
+    return {"status": "success", "member_role": target_role}
 
 
 # ==================== Expenses & Settlements ====================
@@ -302,9 +408,10 @@ def splitex_set_access(group_id: int, member_id: int, req: SplitExAccessReq, cur
 def splitex_add_expense(group_id: int, req: SplitExExpenseReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
-    lvl = sdb.get_user_access_level(group_id, current["splitex_user_id"], is_superadmin=is_sa)
-    if lvl not in ("add", "full"):
-        raise HTTPException(status_code=403, detail="Add access required")
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not perms["can_add_expense"]:
+        detail = "Expenses are frozen by the Group Owner" if perms["is_frozen"] else "Add expense access required"
+        raise HTTPException(status_code=403, detail=detail)
     members = sdb.get_members(group_id)
     target_ids = req.member_ids if req.member_ids else [m["id"] for m in members]
     if req.custom_shares:
@@ -321,8 +428,10 @@ def splitex_add_expense(group_id: int, req: SplitExExpenseReq, current: Dict[str
 def splitex_update_expense(group_id: int, expense_id: int, req: SplitExExpenseReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
-    if sdb.get_user_access_level(group_id, current["splitex_user_id"], is_superadmin=is_sa) != "full":
-        raise HTTPException(status_code=403, detail="Full access required to edit expenses")
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not perms["can_edit_expense"]:
+        detail = "Expenses are frozen by the Group Owner" if perms["is_frozen"] else "Edit expense access required"
+        raise HTTPException(status_code=403, detail=detail)
     members = sdb.get_members(group_id)
     target_ids = req.member_ids if req.member_ids else [m["id"] for m in members]
     shares = split_equally(req.amount, target_ids)
@@ -336,11 +445,64 @@ def splitex_update_expense(group_id: int, expense_id: int, req: SplitExExpenseRe
 def splitex_delete_expense(group_id: int, expense_id: int, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
     sdb = _get_sdb()
     is_sa = bool(current.get("is_superadmin"))
-    if sdb.get_user_access_level(group_id, current["splitex_user_id"], is_superadmin=is_sa) != "full":
-        raise HTTPException(status_code=403, detail="Full access required to delete expenses")
+    perms = sdb.get_user_permissions(group_id, current["splitex_user_id"], is_superadmin=is_sa)
+    if not perms["can_delete_expense"]:
+        detail = "Expenses are frozen by the Group Owner" if perms["is_frozen"] else "Full access required to delete expenses"
+        raise HTTPException(status_code=403, detail=detail)
     if not sdb.delete_expense(expense_id, group_id):
         raise HTTPException(status_code=400, detail="Failed to delete expense")
     return {"status": "success"}
+
+
+@router.post("/groups/{group_id}/settle-initiate")
+def splitex_settle_initiate(group_id: int, req: SplitExSettleInitiateReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    uid = current["splitex_user_id"]
+    grp = sdb.get_group(group_id, user_id=None if is_sa else uid)
+    if not grp:
+        raise HTTPException(status_code=404, detail="Group not found")
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    if int(req.from_id) not in user_member_ids and not is_sa and grp["user_id"] != uid:
+        raise HTTPException(status_code=403, detail="Only the owing user can initiate Settle Up")
+    ok, msg = sdb.initiate_settlement_request(
+        group_id=group_id,
+        from_member_id=req.from_id,
+        to_member_id=req.to_id,
+        owed_amount=req.owed_amount,
+        paid_amount=req.paid_amount,
+        payment_method=req.payment_method,
+        upi_id=req.upi_id,
+        created_by_user_id=uid,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "success", "message": msg}
+
+
+@router.post("/groups/{group_id}/settle-verify")
+def splitex_settle_verify(group_id: int, req: SplitExSettleVerifyReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    uid = current["splitex_user_id"]
+    grp = sdb.get_group(group_id, user_id=None if is_sa else uid)
+    if not grp:
+        raise HTTPException(status_code=404, detail="Group not found")
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    perms = sdb.get_user_permissions(group_id, uid, is_superadmin=is_sa)
+    if int(req.to_id) not in user_member_ids and not (perms["is_owner"] or perms["is_co_owner"]):
+        raise HTTPException(status_code=403, detail="Only the payment receiver or Owner/Co-Owner can verify receipt")
+    ok, msg = sdb.verify_and_settle_request(
+        group_id=group_id,
+        from_member_id=req.from_id,
+        to_member_id=req.to_id,
+        settlement_type=req.settlement_type,
+        verified_amount=req.verified_amount,
+        verified_by_user_id=uid,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "success", "message": msg}
 
 
 @router.post("/groups/{group_id}/settle")
@@ -400,5 +562,9 @@ def splitex_link_invite(invite_token: str, req: SplitExLinkInviteReq, current: D
     grp = sdb.get_group_by_invite_token(invite_token)
     if not grp or bool(grp.get("is_settled")):
         raise HTTPException(status_code=400, detail="Invite link expired or invalid")
-    sdb.link_user_to_member(grp["id"], current["splitex_user_id"], current["email"], email_prefix=req.email_prefix)
+    u = sdb.get_user_by_id(current["splitex_user_id"])
+    clean_upi = (req.upi_id or (u.get("upi_id") if u else None) or "").strip()
+    if not clean_upi or "@" not in clean_upi:
+        raise HTTPException(status_code=400, detail="Valid UPI ID is required to join this group via invite link.")
+    sdb.link_user_to_member(grp["id"], current["splitex_user_id"], current["email"], email_prefix=req.email_prefix, upi_id=clean_upi)
     return {"status": "success", "group_id": grp["id"]}
