@@ -60,7 +60,7 @@ def show_incomplete_trips(
         return
 
     sdb.upsert_telegram_state(chat_id=chat_id, active_mode="splitex")
-    groups = sdb.get_user_groups(suser["id"])
+    groups = sdb.get_accessible_groups(suser["id"])
 
     incomplete: List[Dict[str, Any]] = []
     for g in groups:
@@ -309,6 +309,15 @@ def handle_splitex_callback(
         return
 
     if data == "splitex_act:pay":
+        perms = sdb.get_user_permissions(gid, suser["id"])
+        if not perms["can_add_expense"]:
+            msg = (
+                "❄️ <b>Expenses Frozen:</b> Only the Group Owner/Co-Host can add expenses until unfrozen."
+                if perms["is_frozen"]
+                else "👁️ <b>View-Only Access:</b> You do not have permission to add expenses in this group."
+            )
+            send_fn(chat_id, msg, reply_markup=_kbd([], columns=1, back_cb="splitex_nav:trip", include_cancel=False))
+            return
         members = sdb.get_members(gid)
         if len(members) < 2:
             send_fn(chat_id, "⚠️ Add at least 2 people to this trip in the web app before adding expenses.")
@@ -327,11 +336,33 @@ def handle_splitex_callback(
                 reply_markup=_kbd([("📁 Trips", "splitex_nav:trips"), ("💰 Budget", "mode:budget")], columns=2, include_cancel=False),
             )
             return
+        perms = sdb.get_user_permissions(gid, suser["id"])
+        user_member_ids = sdb.get_user_member_ids(gid, suser["id"])
+        req_map = sdb.get_group_settlement_requests(gid)
         lines = [f"⚖️ <b>Settle Expenses — {html.escape(grp['title'])}</b>\n"]
         buttons = []
         for idx, t in enumerate(transfers):
-            lines.append(f"• <b>{html.escape(t['from_name'])}</b> pays <b>{html.escape(t['to_name'])}</b> ₹{t['amount']:,.2f}")
-            buttons.append((f"✅ Settle: {t['from_name']} → {t['to_name']} (₹{t['amount']:,.0f})", f"splitex_settle:{idx}"))
+            from_id = int(t["from_id"])
+            to_id = int(t["to_id"])
+            owed_amt = float(t["amount"])
+            is_payer = from_id in user_member_ids
+            is_recipient = to_id in user_member_ids
+            sreq = req_map.get((from_id, to_id))
+            req_status = sreq["status"] if sreq else None
+            lines.append(f"• <b>{html.escape(t['from_name'])}</b> owes <b>{html.escape(t['to_name'])}</b> ₹{owed_amt:,.2f}")
+            if is_recipient or ((perms["is_owner"] or perms["is_co_owner"]) and not is_payer):
+                if req_status == "pending_verification":
+                    paid_amt = float(sreq["paid_amount"])
+                    lines.append(f"  📩 Pending verification: ₹{paid_amt:,.2f} ({sreq['payment_method']})")
+                    buttons.append((f"✅ Full: {t['from_name']} → {t['to_name']}", f"splitex_vfull:{idx}"))
+                    buttons.append((f"➗ Partial ₹{paid_amt:,.0f}: {t['from_name']}", f"splitex_vpart:{idx}"))
+                else:
+                    lines.append(f"  ⏳ Waiting for {html.escape(t['from_name'])} to initiate Settle Up")
+            elif is_payer:
+                if req_status == "pending_verification":
+                    lines.append(f"  ⏳ Awaiting verification from {html.escape(t['to_name'])}")
+                else:
+                    buttons.append((f"💵 Offline Settle Up: {t['to_name']} (₹{owed_amt:,.0f})", f"splitex_payoff:{idx}"))
         send_fn(
             chat_id,
             "\n".join(lines),
@@ -339,28 +370,45 @@ def handle_splitex_callback(
         )
         return
 
-    if data.startswith("splitex_settle:"):
+    if data.startswith("splitex_payoff:"):
         idx = int(data.split(":", 1)[1])
         members = sdb.get_members(gid)
         expenses = sdb.get_group_expenses(gid)
         transfers = simplify_debts(members, expenses)
+        user_member_ids = sdb.get_user_member_ids(gid, suser["id"])
         if 0 <= idx < len(transfers):
             t = transfers[idx]
-            ok, msg = sdb.add_expense(
-                group_id=gid,
-                expense_date=datetime.now().strftime("%Y-%m-%d"),
-                reason=f"Settlement: {t['from_name']} -> {t['to_name']}",
-                amount=t["amount"],
-                paid_by_member_id=t["from_id"],
-                split_type="exact",
-                splits={t["to_id"]: t["amount"]},
-                is_settlement=True,
-            )
-            if ok:
-                sdb.check_and_auto_settle_group(gid)
-                send_fn(chat_id, f"✅ Recorded settlement: <b>{html.escape(t['from_name'])}</b> → <b>{html.escape(t['to_name'])}</b> ₹{t['amount']:,.2f}")
+            if int(t["from_id"]) in user_member_ids:
+                ok, msg = sdb.initiate_settlement_request(
+                    gid, int(t["from_id"]), int(t["to_id"]), float(t["amount"]), float(t["amount"]), "offline", created_by_user_id=suser["id"]
+                )
+                send_fn(chat_id, f"✅ {html.escape(msg)}" if ok else f"⚠️ {html.escape(msg)}")
             else:
-                send_fn(chat_id, f"⚠️ {html.escape(msg)}")
+                send_fn(chat_id, "⚠️ Only the owing member can initiate Settle Up.")
+        handle_splitex_callback(base_db, chat_id, budget_user, "splitex_act:settle", send_fn)
+        return
+
+    if data.startswith("splitex_vfull:") or data.startswith("splitex_vpart:"):
+        is_full = data.startswith("splitex_vfull:")
+        idx = int(data.split(":", 1)[1])
+        members = sdb.get_members(gid)
+        expenses = sdb.get_group_expenses(gid)
+        transfers = simplify_debts(members, expenses)
+        perms = sdb.get_user_permissions(gid, suser["id"])
+        user_member_ids = sdb.get_user_member_ids(gid, suser["id"])
+        if 0 <= idx < len(transfers):
+            t = transfers[idx]
+            if int(t["to_id"]) in user_member_ids or perms["is_owner"] or perms["is_co_owner"]:
+                ok, msg = sdb.verify_and_settle_request(
+                    gid,
+                    int(t["from_id"]),
+                    int(t["to_id"]),
+                    settlement_type="full" if is_full else "partial",
+                    verified_by_user_id=suser["id"],
+                )
+                send_fn(chat_id, f"✅ {html.escape(msg)}" if ok else f"⚠️ {html.escape(msg)}")
+            else:
+                send_fn(chat_id, "⚠️ Only the recipient or Owner/Co-Host can verify receipt.")
         handle_splitex_callback(base_db, chat_id, budget_user, "splitex_act:settle", send_fn)
         return
 
