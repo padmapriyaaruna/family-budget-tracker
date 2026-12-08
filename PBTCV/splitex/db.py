@@ -57,6 +57,20 @@ class SplitExDB:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
             if self.use_postgres:
+                try:
+                    cursor.execute("""
+                        SELECT
+                            EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'splitex_settlement_requests' AND column_name = 'owed_amount') AS has_sr,
+                            EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'splitex_members' AND column_name = 'member_role') AS has_mr,
+                            EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'splitex_groups' AND column_name = 'is_frozen') AS has_fr,
+                            EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'splitex_users' AND column_name = 'upi_id') AS has_up
+                    """)
+                    frow = cursor.fetchone()
+                    if frow and frow["has_sr"] and frow["has_mr"] and frow["has_fr"] and frow["has_up"]:
+                        return
+                except Exception:
+                    self.base_db.conn.rollback()
+            if self.use_postgres:
                 stmts = [
                     """
                     CREATE TABLE IF NOT EXISTS public.splitex_users (

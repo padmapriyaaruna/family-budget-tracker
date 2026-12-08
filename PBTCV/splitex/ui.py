@@ -48,10 +48,9 @@ def _init_splitex_state() -> None:
             st.session_state[key] = val
 
 
-def _get_splitex_db(base_db: Any) -> SplitExDB:
-    if "splitex_db_instance" not in st.session_state:
-        st.session_state.splitex_db_instance = SplitExDB(base_db)
-    return st.session_state.splitex_db_instance
+@st.cache_resource(show_spinner=False)
+def _get_splitex_db(_base_db: Any) -> SplitExDB:
+    return SplitExDB(_base_db)
 
 
 def _clear_invite_params() -> None:
@@ -1016,16 +1015,19 @@ def render_splitex_app(base_db: Any) -> None:
         qp_invite = st.query_params.get("splitex_invite")
         qp_user = st.query_params.get("user")
         qp_mode = st.query_params.get("mode")
-        if qp_invite and not st.session_state.get("splitex_invite_token"):
+        if qp_invite and str(qp_invite) != st.session_state.get("splitex_invite_token"):
             st.session_state.splitex_invite_token = str(qp_invite)
             st.session_state.splitex_invite_user_prefix = str(qp_user) if qp_user else None
-            if qp_mode and str(qp_mode).lower() == "readonly":
-                st.session_state.splitex_readonly_mode = True
+            st.session_state.splitex_readonly_mode = bool(qp_mode and str(qp_mode).lower() == "readonly")
     except Exception:
         pass
 
     invite_token = st.session_state.get("splitex_invite_token")
     invite_prefix = st.session_state.get("splitex_invite_user_prefix")
+
+    if st.session_state.get("splitex_readonly_mode") and invite_token:
+        _render_invite_landing(sdb, base_db, invite_token, invite_prefix)
+        return
 
     if not st.session_state.get("splitex_user"):
         if invite_token:

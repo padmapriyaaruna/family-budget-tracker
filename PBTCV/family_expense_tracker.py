@@ -3047,8 +3047,11 @@ def main():
         pass
 
     if st.session_state.get("splitex_active"):
-        from splitex.ui import render_splitex_app
-        render_splitex_app(db)
+        try:
+            from splitex.ui import render_splitex_app
+            render_splitex_app(db)
+        except Exception as e:
+            st.error(f"⚠️ SplitEx failed to load: {str(e)}")
         return
 
     if not st.session_state.logged_in:
