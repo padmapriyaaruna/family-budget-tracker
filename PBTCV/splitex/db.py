@@ -519,6 +519,14 @@ class SplitExDB:
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
+            self.base_db._execute(cursor, "DELETE FROM splitex_settlement_requests WHERE group_id = ?", (group_id,))
+            self.base_db._execute(
+                cursor,
+                "DELETE FROM splitex_expense_splits WHERE expense_id IN (SELECT id FROM splitex_expenses WHERE group_id = ?)",
+                (group_id,),
+            )
+            self.base_db._execute(cursor, "DELETE FROM splitex_expenses WHERE group_id = ?", (group_id,))
+            self.base_db._execute(cursor, "DELETE FROM splitex_members WHERE group_id = ?", (group_id,))
             self.base_db._execute(cursor, "DELETE FROM splitex_groups WHERE id = ?", (group_id,))
             self.base_db.conn.commit()
             return True, "Group deleted."
