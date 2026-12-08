@@ -163,6 +163,20 @@ class SplitExDB:
                         verified_at TIMESTAMP
                     )
                     """,
+                    "ALTER TABLE public.splitex_settlement_requests ADD COLUMN IF NOT EXISTS owed_amount NUMERIC",
+                    "ALTER TABLE public.splitex_settlement_requests ADD COLUMN IF NOT EXISTS paid_amount NUMERIC",
+                    "ALTER TABLE public.splitex_settlement_requests ADD COLUMN IF NOT EXISTS settlement_type TEXT",
+                    """
+                    DO $$
+                    BEGIN
+                        IF EXISTS (
+                            SELECT 1 FROM information_schema.columns
+                            WHERE table_name = 'splitex_settlement_requests' AND column_name = 'amount'
+                        ) THEN
+                            ALTER TABLE public.splitex_settlement_requests ALTER COLUMN amount DROP NOT NULL;
+                        END IF;
+                    END $$;
+                    """,
                 ]
             else:
                 stmts = [
@@ -305,6 +319,15 @@ class SplitExDB:
                         verified_at TIMESTAMP
                     )
                 """)
+                cursor.execute("PRAGMA table_info(splitex_settlement_requests)")
+                sr_cols = [c[1] for c in cursor.fetchall()]
+                for col_def in (
+                    ("owed_amount", "REAL"),
+                    ("paid_amount", "REAL"),
+                    ("settlement_type", "TEXT"),
+                ):
+                    if col_def[0] not in sr_cols:
+                        cursor.execute(f"ALTER TABLE splitex_settlement_requests ADD COLUMN {col_def[0]} {col_def[1]}")
 
             # Backfill missing invite_token on existing groups
             self.base_db._execute(cursor, "SELECT id FROM splitex_groups WHERE invite_token IS NULL OR TRIM(invite_token) = ''")
