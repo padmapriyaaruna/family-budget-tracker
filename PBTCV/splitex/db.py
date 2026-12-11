@@ -547,15 +547,29 @@ class SplitExDB:
             return False, f"Failed to create group: {e}"
 
     def delete_group(self, group_id: int, user_id: int, is_superadmin: bool = False) -> Tuple[bool, str]:
-        """Delete a group. Only the Group Owner or SuperAdmin may delete."""
+        """Delete a group, its expenses/splits/settlements/members, and non-owner member logins not in any other group."""
         grp = self.get_group(group_id)
         if not grp:
             return False, "Group not found."
         if not is_superadmin and grp["user_id"] != user_id:
             return False, "Only the Group Owner or SuperAdmin can delete a group."
+        owner_uid = int(grp["user_id"])
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
+
+            # Collect linked user IDs of non-owner members in this group before deleting members
+            self.base_db._execute(
+                cursor,
+                "SELECT DISTINCT linked_user_id FROM splitex_members WHERE group_id = ? AND linked_user_id IS NOT NULL",
+                (group_id,),
+            )
+            candidate_uids = []
+            for row in cursor.fetchall():
+                luid = row["linked_user_id"] if isinstance(row, dict) else row[0]
+                if luid is not None and int(luid) != owner_uid:
+                    candidate_uids.append(int(luid))
+
             self.base_db._execute(cursor, "DELETE FROM splitex_settlement_requests WHERE group_id = ?", (group_id,))
             self.base_db._execute(
                 cursor,
@@ -565,6 +579,17 @@ class SplitExDB:
             self.base_db._execute(cursor, "DELETE FROM splitex_expenses WHERE group_id = ?", (group_id,))
             self.base_db._execute(cursor, "DELETE FROM splitex_members WHERE group_id = ?", (group_id,))
             self.base_db._execute(cursor, "DELETE FROM splitex_groups WHERE id = ?", (group_id,))
+
+            # Delete login details for non-owner users who are not part of any other remaining group
+            for uid in candidate_uids:
+                self.base_db._execute(cursor, "SELECT 1 FROM splitex_groups WHERE user_id = ? LIMIT 1", (uid,))
+                owns_other = cursor.fetchone() is not None
+                self.base_db._execute(cursor, "SELECT 1 FROM splitex_members WHERE linked_user_id = ? LIMIT 1", (uid,))
+                in_other_group = cursor.fetchone() is not None
+                if not owns_other and not in_other_group:
+                    self.base_db._execute(cursor, "DELETE FROM splitex_password_resets WHERE user_id = ?", (uid,))
+                    self.base_db._execute(cursor, "DELETE FROM splitex_users WHERE id = ?", (uid,))
+
             self.base_db.conn.commit()
             return True, "Group deleted."
         except Exception as e:
