@@ -1334,35 +1334,31 @@ class SplitExDB:
         from_member_id: int,
         to_member_id: int,
         owed_amount: float,
-        paid_amount: float,
-        payment_method: str,
+        paid_amount: Optional[float] = None,
+        payment_method: str = "offline_cash",
         upi_id: Optional[str] = None,
         created_by_user_id: Optional[int] = None,
     ) -> Tuple[bool, str]:
-        """Record an offline or online (full or partial) settlement payment awaiting recipient verification."""
-        method = (payment_method or "offline").strip().lower()
-        if method not in ("offline", "online"):
-            return False, "Invalid payment method"
+        """Record an offline (UPI or Cash) settlement payment awaiting creditor verification."""
+        method = (payment_method or "offline_cash").strip().lower()
+        if method == "offline":
+            method = "offline_cash"
+        if method not in ("offline_upi", "offline_cash"):
+            return False, "Online payment is currently disabled. Please choose Offline (UPI or Cash)."
         try:
             owed_val = round(float(owed_amount), 2)
-            paid_val = round(float(paid_amount), 2)
+            paid_val = round(float(paid_amount if paid_amount is not None else owed_amount), 2)
         except (TypeError, ValueError):
             return False, "Invalid payment amount"
         if paid_val <= 0 or paid_val > owed_val + 0.01:
             return False, f"Paid amount must be between ₹0.01 and ₹{owed_val:,.2f}."
+        existing = self.get_group_settlement_requests(group_id)
+        if (int(from_member_id), int(to_member_id)) in existing:
+            return False, "A settlement request is already pending verification for this person."
         clean_upi = (upi_id or "").strip() or None
-        if method == "online" and (not clean_upi or "@" not in clean_upi):
-            return False, "Please enter a valid recipient UPI ID (e.g., name@okicici)."
         try:
             self.base_db._ensure_connection()
             cursor = self.base_db.conn.cursor()
-            self.base_db._execute(
-                cursor,
-                """UPDATE splitex_settlement_requests
-                   SET status = 'superseded'
-                   WHERE group_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'pending_verification'""",
-                (group_id, from_member_id, to_member_id),
-            )
             self.base_db._execute(
                 cursor,
                 """INSERT INTO splitex_settlement_requests
@@ -1370,14 +1366,9 @@ class SplitExDB:
                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_verification', ?)""",
                 (group_id, from_member_id, to_member_id, owed_val, paid_val, method, clean_upi, created_by_user_id),
             )
-            if clean_upi:
-                self.base_db._execute(
-                    cursor,
-                    "UPDATE splitex_members SET upi_id = ? WHERE id = ? AND group_id = ? AND (upi_id IS NULL OR TRIM(upi_id) = '')",
-                    (clean_upi, to_member_id, group_id),
-                )
             self.base_db.conn.commit()
-            return True, f"{method.capitalize()} payment of ₹{paid_val:,.2f} submitted for recipient verification."
+            label = "Offline (UPI)" if method == "offline_upi" else "Offline (Cash)"
+            return True, f"{label} payment of ₹{paid_val:,.2f} submitted for verification."
         except Exception as e:
             self.base_db.conn.rollback()
             return False, f"Failed to initiate settlement: {e}"
@@ -1391,7 +1382,7 @@ class SplitExDB:
         verified_amount: Optional[float] = None,
         verified_by_user_id: Optional[int] = None,
     ) -> Tuple[bool, str]:
-        """Receiver verifies receipt as 'full' or 'partial', recording the settlement and updating balances."""
+        """Creditor verifies receipt as 'full' or 'partial', recording the settlement and updating balances."""
         stype = (settlement_type or "full").strip().lower()
         if stype not in ("full", "partial"):
             return False, "Invalid settlement type (must be 'full' or 'partial')."
@@ -1406,9 +1397,11 @@ class SplitExDB:
             if stype == "full":
                 settle_amt = owed_val
             else:
-                settle_amt = round(float(verified_amount if verified_amount is not None else paid_val), 2)
-                if settle_amt <= 0 or settle_amt > owed_val + 0.01:
-                    return False, f"Partial amount must be between ₹0.01 and ₹{owed_val:,.2f}."
+                if verified_amount is None:
+                    return False, "Please enter the partial amount received."
+                settle_amt = round(float(verified_amount), 2)
+                if settle_amt <= 0 or settle_amt >= owed_val:
+                    return False, f"Partial amount must be greater than ₹0.00 and less than ₹{owed_val:,.2f}."
 
             members = {int(m["id"]): m["name"] for m in self.get_members(group_id)}
             from_name = members.get(int(from_member_id), str(from_member_id))
@@ -1443,3 +1436,31 @@ class SplitExDB:
         except Exception as e:
             self.base_db.conn.rollback()
             return False, f"Failed to verify settlement: {e}"
+
+    def reject_settlement_request(
+        self,
+        group_id: int,
+        from_member_id: int,
+        to_member_id: int,
+        rejected_by_user_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """Creditor rejects a pending settlement claim without altering balances, re-enabling Settle Up."""
+        try:
+            req_map = self.get_group_settlement_requests(group_id)
+            sreq = req_map.get((int(from_member_id), int(to_member_id)))
+            if not sreq:
+                return False, "No pending settlement request found to reject."
+            self.base_db._ensure_connection()
+            cursor = self.base_db.conn.cursor()
+            self.base_db._execute(
+                cursor,
+                """UPDATE splitex_settlement_requests
+                   SET status = 'rejected', verified_by_user_id = ?, verified_at = CURRENT_TIMESTAMP
+                   WHERE id = ?""",
+                (rejected_by_user_id, sreq["id"]),
+            )
+            self.base_db.conn.commit()
+            return True, "Settlement claim rejected. Settle Up is re-enabled for the payer."
+        except Exception as e:
+            self.base_db.conn.rollback()
+            return False, f"Failed to reject settlement: {e}"

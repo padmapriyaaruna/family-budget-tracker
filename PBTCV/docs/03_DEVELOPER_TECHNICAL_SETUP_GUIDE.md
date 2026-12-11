@@ -164,3 +164,4 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `POST /api/splitex/groups/{group_id}/settle-initiate` & `POST /api/splitex/groups/{group_id}/settle-verify` (`full` | `partial`)
 - **Member Creation Payload:** `POST /api/splitex/groups/{group_id}/members` accepts `{ name, upi_id?, member_role? }` (`'member'` | `'admin'` | `'co_owner'`).
 - **Telegram SplitEx Callbacks:** `splitex_payoff:<idx>`, `splitex_vfull:<idx>`, and `splitex_vpart:<idx>` handle payer offline initiation and receiver full/partial verification in `splitex/telegram.py`.
+- **Reject Settlement Endpoint:** `POST /api/splitex/groups/{group_id}/settle-reject` (`{ from_id, to_id }`) cancels a pending settlement claim and re-enables **Settle Up** for the debtor.

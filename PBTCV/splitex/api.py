@@ -145,8 +145,8 @@ class SplitExSettleInitiateReq(BaseModel):
     from_id: int
     to_id: int
     owed_amount: float
-    paid_amount: float
-    payment_method: str  # 'offline' | 'online'
+    paid_amount: Optional[float] = None
+    payment_method: str = "offline_cash"  # 'offline_upi' | 'offline_cash'
     upi_id: Optional[str] = None
 
 
@@ -155,6 +155,11 @@ class SplitExSettleVerifyReq(BaseModel):
     to_id: int
     settlement_type: str = "full"  # 'full' | 'partial'
     verified_amount: Optional[float] = None
+
+
+class SplitExSettleRejectReq(BaseModel):
+    from_id: int
+    to_id: int
 
 
 class SplitExLinkInviteReq(BaseModel):
@@ -314,10 +319,12 @@ def splitex_get_group_detail(group_id: int, current: Dict[str, Any] = Depends(_v
     user_member_ids = sdb.get_user_member_ids(group_id, uid)
     req_map = sdb.get_group_settlement_requests(group_id)
     member_upi_map = {int(m["id"]): m.get("upi_id") for m in members}
+    sanitized_members = [{k: v for k, v in m.items() if k != "upi_id"} for m in members]
     for t in transfers:
         pair = (int(t["from_id"]), int(t["to_id"]))
         sreq = req_map.get(pair)
-        t["to_upi_id"] = (sreq.get("upi_id") if sreq else None) or member_upi_map.get(int(t["to_id"]))
+        is_debtor = int(t["from_id"]) in user_member_ids
+        t["to_upi_id"] = member_upi_map.get(int(t["to_id"])) if is_debtor else None
         t["settlement_status"] = sreq["status"] if sreq else None
         t["payment_method"] = sreq["payment_method"] if sreq else None
         t["paid_amount"] = float(sreq["paid_amount"]) if sreq else None
@@ -326,7 +333,7 @@ def splitex_get_group_detail(group_id: int, current: Dict[str, Any] = Depends(_v
         "status": "success",
         "data": {
             "group": grp,
-            "members": members,
+            "members": sanitized_members,
             "expenses": expenses,
             "summary": summary,
             "transfers": transfers,
@@ -512,6 +519,29 @@ def splitex_settle_verify(group_id: int, req: SplitExSettleVerifyReq, current: D
         settlement_type=req.settlement_type,
         verified_amount=req.verified_amount,
         verified_by_user_id=uid,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "success", "message": msg}
+
+
+@router.post("/groups/{group_id}/settle-reject")
+def splitex_settle_reject(group_id: int, req: SplitExSettleRejectReq, current: Dict[str, Any] = Depends(_verify_splitex_jwt)):
+    sdb = _get_sdb()
+    is_sa = bool(current.get("is_superadmin"))
+    uid = current["splitex_user_id"]
+    grp = sdb.get_group(group_id, user_id=None if is_sa else uid)
+    if not grp:
+        raise HTTPException(status_code=404, detail="Group not found")
+    user_member_ids = sdb.get_user_member_ids(group_id, uid)
+    perms = sdb.get_user_permissions(group_id, uid, is_superadmin=is_sa)
+    if int(req.to_id) not in user_member_ids and not (perms["is_owner"] or perms["is_co_owner"]):
+        raise HTTPException(status_code=403, detail="Only the payment receiver or Owner/Co-Owner can reject a claim")
+    ok, msg = sdb.reject_settlement_request(
+        group_id=group_id,
+        from_member_id=req.from_id,
+        to_member_id=req.to_id,
+        rejected_by_user_id=uid,
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
