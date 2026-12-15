@@ -184,3 +184,6 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `POST /api/admin/households/{household_id}/members/{member_id}/demote` (demote household admin to member).
   - `POST /api/admin/users/{user_id}/reset-password` (reset password and return new `invite_token`).
   - `POST /api/admin/impersonate` (verify SuperAdmin password and issue JWT for member impersonation with `↩️ Return to Super Admin` restore).
+- **Family Admin Manage Members Tab (`BudgetDashboard.jsx` & `api.py`):**
+  - Added `POST /api/households/{household_id}/members/{member_id}/reset-password` (for Family Admin & Super Admin) returning a new `invite_token`.
+  - Added dedicated `Manage Members` tab (`#/manage-members`) for Family Admins with Add New Member (`Relationship` selector + copyable invite token), Current Family Members list (pending invite status + expandable token), Reset Password, and Delete Member confirmation modal.

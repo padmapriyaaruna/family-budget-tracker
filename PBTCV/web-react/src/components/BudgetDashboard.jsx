@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Wallet, Target, Receipt, BarChart3, IndianRupee, Bot, Send,
-  LogOut, Sparkles, Plus, Trash2, Edit3, Copy, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight
+  LogOut, Sparkles, Plus, Trash2, Edit3, Copy, Check, KeyRound, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight
 } from 'lucide-react';
 import ColumnFilterHeader from './ColumnFilterHeader';
 import SuperAdminPanel from './SuperAdminPanel';
@@ -15,6 +15,7 @@ const TAB_SLUG_MAP = {
   expenses: 'expenses',
   review: 'review',
   balance_sheet: 'balance-sheet',
+  members: 'manage-members',
   superadmin: 'superadmin',
 };
 const SLUG_TO_TAB = Object.fromEntries(Object.entries(TAB_SLUG_MAP).map(([k, v]) => [v, k]));
@@ -109,6 +110,10 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
   const [newMemEmail, setNewMemEmail] = useState('');
   const [newMemRel, setNewMemRel] = useState('Spouse');
   const [lastInviteToken, setLastInviteToken] = useState('');
+  const [memberResetInfo, setMemberResetInfo] = useState(null);
+  const [confirmDeleteMember, setConfirmDeleteMember] = useState(null);
+  const [copiedMemTok, setCopiedMemTok] = useState('');
+  const [expandedMemToken, setExpandedMemToken] = useState({});
 
   // SuperAdmin
   const [saHouseholds, setSaHouseholds] = useState([]);
@@ -620,6 +625,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
               { id: 'expenses', label: 'Expenses', icon: Receipt },
               { id: 'review', label: 'Review', icon: BarChart3 },
               { id: 'balance_sheet', label: '₹ Balance Sheet', icon: IndianRupee },
+              ...(isAdmin ? [{ id: 'members', label: 'Manage Members', icon: Users }] : []),
             ].map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.id;
@@ -1066,6 +1072,203 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
           </div>
         )}
 
+        {/* TAB 6: MANAGE MEMBERS (ADMIN) */}
+        {!isSuperAdmin && isAdmin && activeTab === 'members' && (
+          <div className="grid lg:grid-cols-3 gap-6">
+            <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm h-fit space-y-4">
+              <h2 className="font-bold text-slate-900 flex items-center gap-2">
+                <Plus className="w-4 h-4 text-emerald-600" /> Add New Member
+              </h2>
+              <form onSubmit={handleAddFamilyMember} className="space-y-3 text-sm">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={newMemName}
+                    onChange={(e) => setNewMemName(e.target.value)}
+                    placeholder="Member full name"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    required
+                    value={newMemEmail}
+                    onChange={(e) => setNewMemEmail(e.target.value)}
+                    placeholder="member@example.com"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Relationship</label>
+                  <select
+                    value={newMemRel}
+                    onChange={(e) => setNewMemRel(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  >
+                    {['Spouse', 'Child', 'Parent', 'Sibling', 'Other'].map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                >
+                  Add Member
+                </button>
+              </form>
+
+              {lastInviteToken && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2">
+                  <div className="font-bold text-emerald-900">🔑 Invite Token</div>
+                  <div className="flex items-center justify-between gap-2 bg-white p-2 rounded-lg border border-emerald-200">
+                    <code className="break-all text-slate-800">{lastInviteToken}</code>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(lastInviteToken);
+                        setCopiedMemTok('new');
+                        setTimeout(() => setCopiedMemTok(''), 2000);
+                      }}
+                      className="px-2 py-1 rounded bg-emerald-600 text-white shrink-0"
+                    >
+                      {copiedMemTok === 'new' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <p className="text-emerald-800">
+                    Share this token with the member to set up their password via <b>Accept Invite</b> on the login screen.
+                  </p>
+                </div>
+              )}
+
+              {memberResetInfo && (
+                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs space-y-2">
+                  <div className="font-bold text-indigo-900">🔑 New Reset Token for {memberResetInfo.name}</div>
+                  <div className="flex items-center justify-between gap-2 bg-white p-2 rounded-lg border border-indigo-200">
+                    <code className="break-all text-slate-800">{memberResetInfo.token}</code>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(memberResetInfo.token);
+                        setCopiedMemTok('rst');
+                        setTimeout(() => setCopiedMemTok(''), 2000);
+                      }}
+                      className="px-2 py-1 rounded bg-indigo-600 text-white shrink-0"
+                    >
+                      {copiedMemTok === 'rst' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <p className="text-indigo-800">
+                    User must paste this token under <b>Accept Invite</b> to set their new password.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-emerald-600" /> Current Family Members ({(Array.isArray(familyMembers) ? familyMembers : []).length})
+                </h2>
+              </div>
+
+              {(Array.isArray(familyMembers) ? familyMembers : []).length === 0 ? (
+                <p className="text-sm text-slate-500">No additional members yet.</p>
+              ) : (
+                <div className="space-y-3">
+                  {(Array.isArray(familyMembers) ? familyMembers : []).map((m) => {
+                    const isPending = Boolean(m.invite_token);
+                    const tokOpen = Boolean(expandedMemToken[m.id]);
+                    return (
+                      <div key={m.id} className="p-4 rounded-xl border border-slate-200 space-y-2">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-slate-900 text-sm">{m.full_name}</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${m.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                                {m.is_active ? 'Active' : 'Inactive'}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${isPending ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
+                                {isPending ? '⏳ Pending Invite' : '✓ Password Set'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-1">
+                              📧 {m.email} • 👔 <span className="capitalize">{m.role}</span> • 🤝 {m.relationship || 'Member'}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res = await api.post(`/api/households/${user.household_id}/members/${m.id}/reset-password`);
+                                  setMemberResetInfo({ name: m.full_name, token: res.data?.data?.invite_token || '' });
+                                  notify(`Password reset for ${m.full_name}`);
+                                  loadAll();
+                                } catch (err) {
+                                  notify(err?.response?.data?.detail || 'Failed to reset password', 'error');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" /> Reset Password
+                            </button>
+
+                            {m.role !== 'admin' ? (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteMember(m)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" /> Delete
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic px-2">Admins cannot be deleted</span>
+                            )}
+                          </div>
+                        </div>
+
+                        {isPending && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedMemToken((p) => ({ ...p, [m.id]: !p[m.id] }))}
+                              className="text-xs font-semibold text-emerald-700 hover:underline"
+                            >
+                              {tokOpen ? 'Hide Invite Token' : '📋 View Invite Token'}
+                            </button>
+                            {tokOpen && (
+                              <div className="mt-2 flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200 text-xs">
+                                <code className="break-all text-slate-800">{m.invite_token}</code>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await navigator.clipboard.writeText(m.invite_token);
+                                    setCopiedMemTok(`m-${m.id}`);
+                                    setTimeout(() => setCopiedMemTok(''), 2000);
+                                  }}
+                                  className="px-2 py-1 rounded bg-emerald-600 text-white shrink-0"
+                                >
+                                  {copiedMemTok === `m-${m.id}` ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* TAB 5: ₹ BALANCE SHEET */}
         {!isSuperAdmin && activeTab === 'balance_sheet' && (
           <div className="space-y-4">
@@ -1439,6 +1642,48 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE MEMBER CONFIRMATION MODAL */}
+      {confirmDeleteMember && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-base">Delete Family Member?</h3>
+              <button onClick={() => setConfirmDeleteMember(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-600">
+              Are you sure you want to delete <b>{confirmDeleteMember.full_name}</b> ({confirmDeleteMember.email})?
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteMember(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await api.delete(`/api/households/${user.household_id}/members/${confirmDeleteMember.id}`);
+                    notify(`Deleted ${confirmDeleteMember.full_name}`);
+                    setConfirmDeleteMember(null);
+                    loadAll();
+                  } catch (err) {
+                    notify(err?.response?.data?.detail || 'Failed to delete member', 'error');
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm"
+              >
+                Delete
+              </button>
+            </div>
           </div>
         </div>
       )}

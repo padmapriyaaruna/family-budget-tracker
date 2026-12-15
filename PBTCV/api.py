@@ -689,6 +689,31 @@ def promote_member(
         "message": "Member promoted to admin successfully"
     }
 
+
+@app.post("/api/households/{household_id}/members/{member_id}/reset-password")
+def reset_household_member_password(
+    household_id: int,
+    member_id: int,
+    current_user: dict = Depends(verify_jwt_token)
+):
+    """Reset a household member's password and generate a new invite token (Family Admin or Super Admin)."""
+    caller = db.get_user_by_id(current_user["user_id"])
+    is_sa = current_user.get("role") == "superadmin"
+    is_hh_admin = caller and caller.get("role") == "admin" and caller.get("household_id") == household_id
+    if not (is_sa or is_hh_admin):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+    target = db.get_user_by_id(member_id)
+    if not target or (not is_sa and target.get("household_id") != household_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found in household")
+    success, new_token, message = db.reset_user_password(member_id)
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message or "Failed to reset password")
+    return {
+        "status": "success",
+        "message": message,
+        "data": {"invite_token": new_token}
+    }
+
 class CreateFamilyAdminRequest(BaseModel):
     household_name: str
     admin_name: str
