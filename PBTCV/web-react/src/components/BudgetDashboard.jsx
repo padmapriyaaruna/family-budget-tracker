@@ -1,11 +1,32 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Wallet, Target, Receipt, BarChart3, IndianRupee, Bot, Send,
-  LogOut, Sparkles, Plus, Trash2, Copy, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight
+  LogOut, Sparkles, Plus, Trash2, Edit3, Copy, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight
 } from 'lucide-react';
+import ColumnFilterHeader from './ColumnFilterHeader';
 import {
   api, fmtINR, MONTH_NAMES, DEFAULT_SUBCATEGORIES, PAYMENT_MODES
 } from '../api/client';
+
+const TAB_SLUG_MAP = {
+  income: 'income',
+  allocations: 'allocations',
+  expenses: 'expenses',
+  review: 'review',
+  balance_sheet: 'balance-sheet',
+  superadmin: 'superadmin',
+};
+const SLUG_TO_TAB = Object.fromEntries(Object.entries(TAB_SLUG_MAP).map(([k, v]) => [v, k]));
+
+function getTabFromHash(isSuperAdmin) {
+  const raw = (window.location.hash || '').replace(/^#\/?/, '').split('?')[0].toLowerCase();
+  if (raw && SLUG_TO_TAB[raw]) {
+    if (isSuperAdmin && SLUG_TO_TAB[raw] !== 'superadmin') return 'superadmin';
+    if (!isSuperAdmin && SLUG_TO_TAB[raw] === 'superadmin') return 'expenses';
+    return SLUG_TO_TAB[raw];
+  }
+  return isSuperAdmin ? 'superadmin' : 'expenses';
+}
 
 const CUSTOM_SUBCAT = '➕ Add Custom Subcategory...';
 const CUSTOM_PD = '➕ Add Custom Payment Details...';
@@ -17,7 +38,35 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [activeTab, setActiveTab] = useState(isSuperAdmin ? 'superadmin' : 'expenses');
+  const [activeTab, setActiveTabState] = useState(() => getTabFromHash(isSuperAdmin));
+
+  const setActiveTab = useCallback((nextTab) => {
+    setActiveTabState(nextTab);
+    const slug = TAB_SLUG_MAP[nextTab] || nextTab;
+    const targetHash = `#/${slug}`;
+    if (window.location.hash !== targetHash) {
+      window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${targetHash}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    const slug = TAB_SLUG_MAP[activeTab] || activeTab;
+    if (!window.location.hash) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/${slug}`);
+    }
+    const onHash = () => setActiveTabState(getTabFromHash(isSuperAdmin));
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [activeTab, isSuperAdmin]);
+
+  // Excel-like column filters & sort for Expenses table
+  const [expColFilters, setExpColFilters] = useState({});
+  const [expSort, setExpSort] = useState({ col: null, dir: null });
+
+  // Edit & Delete Expense modal states
+  const [editingExpense, setEditingExpense] = useState(null);
+  const [deletingExpense, setDeletingExpense] = useState(null);
+  const [editBusy, setEditBusy] = useState(false);
 
   const [incomes, setIncomes] = useState([]);
   const [allocations, setAllocations] = useState([]);
@@ -132,7 +181,8 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
 
       if (isAdmin && user.household_id) {
         const memR = await api.get(`/api/households/${user.household_id}/members`).catch(() => ({ data: { data: [] } }));
-        setFamilyMembers(memR.data?.data || []);
+        const rawMembers = memR.data?.data?.members ?? memR.data?.data ?? [];
+        setFamilyMembers(Array.isArray(rawMembers) ? rawMembers : []);
       }
     } catch (e) {
       console.error(e);
@@ -306,16 +356,123 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
     .filter((x) => (x.Spend_Type || x.spend_type) === 'Unnecessary')
     .reduce((s, x) => s + (Number(x.Amount ?? x.amount) || 0), 0);
 
-  const filteredExpenses = expenses.filter((x) => {
-    if (!expSearch.trim()) return true;
-    const q = expSearch.toLowerCase();
-    return (
-      String(x.Category || x.category || '').toLowerCase().includes(q) ||
-      String(x.Subcategory || x.subcategory || '').toLowerCase().includes(q) ||
-      String(x.Comment || x.comment || '').toLowerCase().includes(q) ||
-      String(x.Payment_Details || x.payment_details || '').toLowerCase().includes(q)
-    );
-  });
+  const getExpColValue = (ex, col) => {
+    switch (col) {
+      case 'date':
+        return String(ex.Date || ex.date || '—');
+      case 'category':
+        return String(ex.Category || ex.category || '—');
+      case 'subcategory':
+        return String(ex.Subcategory || ex.subcategory || '—');
+      case 'payment': {
+        const pm = ex.Payment_Mode || ex.payment_mode || '—';
+        const pd = ex.Payment_Details || ex.payment_details;
+        return pd ? `${pm} (${pd})` : String(pm);
+      }
+      case 'spend_type':
+        return String(ex.Spend_Type || ex.spend_type || '—');
+      case 'amount':
+        return fmtINR(ex.Amount ?? ex.amount);
+      default:
+        return '—';
+    }
+  };
+
+  const filteredExpenses = expenses
+    .filter((x) => {
+      if (expSearch.trim()) {
+        const q = expSearch.toLowerCase();
+        const matchesSearch =
+          String(x.Category || x.category || '').toLowerCase().includes(q) ||
+          String(x.Subcategory || x.subcategory || '').toLowerCase().includes(q) ||
+          String(x.Comment || x.comment || '').toLowerCase().includes(q) ||
+          String(x.Payment_Details || x.payment_details || '').toLowerCase().includes(q);
+        if (!matchesSearch) return false;
+      }
+      for (const [col, allowed] of Object.entries(expColFilters)) {
+        if (Array.isArray(allowed) && !allowed.includes(getExpColValue(x, col))) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (!expSort.col || !expSort.dir) return 0;
+      if (expSort.col === 'amount') {
+        const diff = (Number(a.Amount ?? a.amount) || 0) - (Number(b.Amount ?? b.amount) || 0);
+        return expSort.dir === 'asc' ? diff : -diff;
+      }
+      const va = getExpColValue(a, expSort.col);
+      const vb = getExpColValue(b, expSort.col);
+      const cmp = va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' });
+      return expSort.dir === 'asc' ? cmp : -cmp;
+    });
+
+  const openEditExpenseModal = (ex) => {
+    const rawSub = ex.Subcategory || ex.subcategory || 'Others';
+    const rawPd = ex.Payment_Details || ex.payment_details || '';
+    const subInList = subcatOptions.includes(rawSub);
+    const pdInList = pdOptions.includes(rawPd);
+    setEditingExpense({
+      id: ex.id,
+      date: (ex.Date || ex.date || now.toISOString().slice(0, 10)).slice(0, 10),
+      category: ex.Category || ex.category || '',
+      subcat: subInList ? rawSub : CUSTOM_SUBCAT,
+      customSubcat: subInList ? '' : rawSub,
+      paymentMode: ex.Payment_Mode || ex.payment_mode || 'UPI',
+      paymentDetails: pdInList ? rawPd : rawPd ? CUSTOM_PD : (pdOptions[0] || ''),
+      customPaymentDetails: pdInList ? '' : rawPd,
+      spendType: ex.Spend_Type || ex.spend_type || 'Necessary',
+      amount: String(ex.Amount ?? ex.amount ?? ''),
+      comment: ex.Comment || ex.comment || '',
+    });
+  };
+
+  const handleUpdateExpense = async (e) => {
+    e.preventDefault();
+    if (!editingExpense) return;
+    const finalSub =
+      editingExpense.subcat === CUSTOM_SUBCAT
+        ? editingExpense.customSubcat.trim() || 'Others'
+        : editingExpense.subcat;
+    const finalPd =
+      editingExpense.paymentDetails === CUSTOM_PD
+        ? editingExpense.customPaymentDetails.trim()
+        : editingExpense.paymentDetails;
+    setEditBusy(true);
+    try {
+      await api.put(`/api/expenses/${editingExpense.id}`, {
+        user_id: user.id,
+        date: editingExpense.date,
+        category: editingExpense.category,
+        amount: parseFloat(editingExpense.amount),
+        comment: editingExpense.comment,
+        subcategory: finalSub,
+        payment_mode: editingExpense.paymentMode,
+        payment_details: finalPd,
+        spend_type: editingExpense.spendType,
+      });
+      notify('Expense updated!');
+      setEditingExpense(null);
+      loadAll();
+    } catch (err) {
+      notify(err?.response?.data?.detail || 'Failed to update expense', 'error');
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const confirmDeleteExpense = async () => {
+    if (!deletingExpense) return;
+    try {
+      await api.delete(`/api/expenses/${deletingExpense.id}`);
+      notify('Expense deleted');
+      setDeletingExpense(null);
+      loadAll();
+    } catch (err) {
+      notify(err?.response?.data?.detail || 'Failed to delete expense', 'error');
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -710,65 +867,136 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
             <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <h2 className="font-bold text-slate-900">Expenses — {MONTH_NAMES[month]} {year} ({filteredExpenses.length})</h2>
-                <input
-                  type="text"
-                  value={expSearch}
-                  onChange={(e) => setExpSearch(e.target.value)}
-                  placeholder="Search category, details, comment..."
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-sm w-64"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {Object.values(expColFilters).some((v) => Array.isArray(v)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpColFilters({});
+                        setExpSort({ col: null, dir: null });
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold hover:bg-amber-100"
+                    >
+                      Clear Column Filters
+                    </button>
+                  )}
+                  <input
+                    type="text"
+                    value={expSearch}
+                    onChange={(e) => setExpSearch(e.target.value)}
+                    placeholder="Search category, details, comment..."
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-sm w-64"
+                  />
+                </div>
               </div>
-              {filteredExpenses.length === 0 ? (
+              {expenses.length === 0 ? (
                 <p className="text-sm text-slate-500">No expenses found for this period.</p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto min-h-[260px]">
                   <table className="w-full text-xs sm:text-sm">
                     <thead>
                       <tr className="text-left text-xs uppercase text-slate-500 border-b border-slate-200">
-                        <th className="py-2 pr-2">Date</th>
-                        <th className="py-2 pr-2">Category</th>
-                        <th className="py-2 pr-2">Subcategory</th>
-                        <th className="py-2 pr-2">Payment</th>
-                        <th className="py-2 pr-2">Spend Type</th>
-                        <th className="py-2 text-right pr-2">Amount</th>
-                        <th className="py-2 text-right">Del</th>
+                        <ColumnFilterHeader
+                          label="Date"
+                          values={expenses.map((x) => getExpColValue(x, 'date'))}
+                          selectedValues={expColFilters.date}
+                          onChangeFilter={(v) => setExpColFilters((f) => ({ ...f, date: v }))}
+                          sortDir={expSort.col === 'date' ? expSort.dir : null}
+                          onChangeSort={(dir) => setExpSort({ col: dir ? 'date' : null, dir })}
+                        />
+                        <ColumnFilterHeader
+                          label="Category"
+                          values={expenses.map((x) => getExpColValue(x, 'category'))}
+                          selectedValues={expColFilters.category}
+                          onChangeFilter={(v) => setExpColFilters((f) => ({ ...f, category: v }))}
+                          sortDir={expSort.col === 'category' ? expSort.dir : null}
+                          onChangeSort={(dir) => setExpSort({ col: dir ? 'category' : null, dir })}
+                        />
+                        <ColumnFilterHeader
+                          label="Subcategory"
+                          values={expenses.map((x) => getExpColValue(x, 'subcategory'))}
+                          selectedValues={expColFilters.subcategory}
+                          onChangeFilter={(v) => setExpColFilters((f) => ({ ...f, subcategory: v }))}
+                          sortDir={expSort.col === 'subcategory' ? expSort.dir : null}
+                          onChangeSort={(dir) => setExpSort({ col: dir ? 'subcategory' : null, dir })}
+                        />
+                        <ColumnFilterHeader
+                          label="Payment"
+                          values={expenses.map((x) => getExpColValue(x, 'payment'))}
+                          selectedValues={expColFilters.payment}
+                          onChangeFilter={(v) => setExpColFilters((f) => ({ ...f, payment: v }))}
+                          sortDir={expSort.col === 'payment' ? expSort.dir : null}
+                          onChangeSort={(dir) => setExpSort({ col: dir ? 'payment' : null, dir })}
+                        />
+                        <ColumnFilterHeader
+                          label="Spend Type"
+                          values={expenses.map((x) => getExpColValue(x, 'spend_type'))}
+                          selectedValues={expColFilters.spend_type}
+                          onChangeFilter={(v) => setExpColFilters((f) => ({ ...f, spend_type: v }))}
+                          sortDir={expSort.col === 'spend_type' ? expSort.dir : null}
+                          onChangeSort={(dir) => setExpSort({ col: dir ? 'spend_type' : null, dir })}
+                        />
+                        <ColumnFilterHeader
+                          label="Amount"
+                          align="right"
+                          values={expenses.map((x) => getExpColValue(x, 'amount'))}
+                          selectedValues={expColFilters.amount}
+                          onChangeFilter={(v) => setExpColFilters((f) => ({ ...f, amount: v }))}
+                          sortDir={expSort.col === 'amount' ? expSort.dir : null}
+                          onChangeSort={(dir) => setExpSort({ col: dir ? 'amount' : null, dir })}
+                        />
+                        <th className="py-2 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredExpenses.map((ex) => {
-                        const stType = ex.Spend_Type || ex.spend_type;
-                        return (
-                          <tr key={ex.id} className="border-b border-slate-100">
-                            <td className="py-2.5 pr-2 whitespace-nowrap">{ex.Date || ex.date}</td>
-                            <td className="py-2.5 pr-2 font-semibold">{ex.Category || ex.category}</td>
-                            <td className="py-2.5 pr-2 text-slate-600">{ex.Subcategory || ex.subcategory || '—'}</td>
-                            <td className="py-2.5 pr-2 text-slate-600">
-                              {ex.Payment_Mode || ex.payment_mode || '—'}
-                              {(ex.Payment_Details || ex.payment_details) ? ` (${ex.Payment_Details || ex.payment_details})` : ''}
-                            </td>
-                            <td className="py-2.5 pr-2">
-                              {stType ? (
-                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${stType === 'Unnecessary' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                                  {stType}
-                                </span>
-                              ) : '—'}
-                            </td>
-                            <td className="py-2.5 pr-2 text-right font-bold text-slate-900">{fmtINR(ex.Amount ?? ex.amount)}</td>
-                            <td className="py-2.5 text-right">
-                              <button
-                                onClick={async () => {
-                                  await api.delete(`/api/expenses/${ex.id}`);
-                                  notify('Expense deleted');
-                                  loadAll();
-                                }}
-                                className="text-rose-500 hover:text-rose-700 p-1"
-                              >
-                                <Trash2 className="w-4 h-4 inline" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {filteredExpenses.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center text-sm text-slate-500">
+                            No expenses match the active filters.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredExpenses.map((ex) => {
+                          const stType = ex.Spend_Type || ex.spend_type;
+                          return (
+                            <tr key={ex.id} className="border-b border-slate-100 hover:bg-slate-50/70">
+                              <td className="py-2.5 pr-2 whitespace-nowrap">{ex.Date || ex.date}</td>
+                              <td className="py-2.5 pr-2 font-semibold">{ex.Category || ex.category}</td>
+                              <td className="py-2.5 pr-2 text-slate-600">{ex.Subcategory || ex.subcategory || '—'}</td>
+                              <td className="py-2.5 pr-2 text-slate-600">
+                                {ex.Payment_Mode || ex.payment_mode || '—'}
+                                {(ex.Payment_Details || ex.payment_details) ? ` (${ex.Payment_Details || ex.payment_details})` : ''}
+                              </td>
+                              <td className="py-2.5 pr-2">
+                                {stType ? (
+                                  <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${stType === 'Unnecessary' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                                    {stType}
+                                  </span>
+                                ) : '—'}
+                              </td>
+                              <td className="py-2.5 pr-2 text-right font-bold text-slate-900">{fmtINR(ex.Amount ?? ex.amount)}</td>
+                              <td className="py-2.5 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditExpenseModal(ex)}
+                                  title="Edit Expense"
+                                  className="text-indigo-600 hover:text-indigo-800 p-1 mr-1"
+                                >
+                                  <Edit3 className="w-4 h-4 inline" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingExpense(ex)}
+                                  title="Delete Expense"
+                                  className="text-rose-500 hover:text-rose-700 p-1"
+                                >
+                                  <Trash2 className="w-4 h-4 inline" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -814,7 +1042,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
                     </div>
                   )}
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {familyMembers.map((m) => (
+                    {(Array.isArray(familyMembers) ? familyMembers : []).map((m) => (
                       <div key={m.id} className="flex items-center justify-between text-xs p-2 rounded-lg bg-slate-50">
                         <span><b>{m.full_name}</b> ({m.email}) — {m.role}</span>
                         {m.role !== 'admin' && (
@@ -1059,6 +1287,195 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* EDIT EXPENSE MODAL */}
+      {editingExpense && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-base">Edit Expense</h3>
+              <button onClick={() => setEditingExpense(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateExpense} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Date</label>
+                <input
+                  type="date"
+                  required
+                  value={editingExpense.date}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, date: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+                <select
+                  value={editingExpense.category}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, category: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                >
+                  {Array.from(
+                    new Set([
+                      editingExpense.category,
+                      ...allocations.map((a) => a.Category || a.category).filter(Boolean),
+                    ])
+                  )
+                    .filter(Boolean)
+                    .map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Subcategory</label>
+                <select
+                  value={editingExpense.subcat}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, subcat: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                >
+                  {subcatOptions.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+                {editingExpense.subcat === CUSTOM_SUBCAT && (
+                  <input
+                    type="text"
+                    required
+                    value={editingExpense.customSubcat}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, customSubcat: e.target.value })}
+                    placeholder="Enter custom subcategory"
+                    className="mt-2 w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
+                  <select
+                    value={editingExpense.paymentMode}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, paymentMode: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  >
+                    {PAYMENT_MODES.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Spend Type</label>
+                  <select
+                    value={editingExpense.spendType}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, spendType: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  >
+                    <option value="Necessary">Necessary</option>
+                    <option value="Unnecessary">Unnecessary</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Payment Details</label>
+                <select
+                  value={editingExpense.paymentDetails}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, paymentDetails: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                >
+                  {pdOptions.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                {editingExpense.paymentDetails === CUSTOM_PD && (
+                  <input
+                    type="text"
+                    value={editingExpense.customPaymentDetails}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, customPaymentDetails: e.target.value })}
+                    placeholder="e.g. HDFC UPI, SBI Card"
+                    className="mt-2 w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Amount (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={editingExpense.amount}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, amount: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Comment</label>
+                <input
+                  type="text"
+                  value={editingExpense.comment}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, comment: e.target.value })}
+                  placeholder="Optional note"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingExpense(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editBusy}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {editBusy ? 'Saving...' : 'Update Expense'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE EXPENSE CONFIRMATION MODAL */}
+      {deletingExpense && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-base">Confirm Delete Expense</h3>
+              <button onClick={() => setDeletingExpense(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-600">
+              Are you sure you want to permanently delete this expense?
+            </p>
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs space-y-1 text-slate-800">
+              <div><b>Date:</b> {deletingExpense.Date || deletingExpense.date}</div>
+              <div><b>Category:</b> {deletingExpense.Category || deletingExpense.category} ({deletingExpense.Subcategory || deletingExpense.subcategory || '—'})</div>
+              <div><b>Amount:</b> {fmtINR(deletingExpense.Amount ?? deletingExpense.amount)}</div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingExpense(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteExpense}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm"
+              >
+                Delete Expense
+              </button>
+            </div>
           </div>
         </div>
       )}

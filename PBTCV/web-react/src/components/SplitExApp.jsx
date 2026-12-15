@@ -64,7 +64,36 @@ export default function SplitExApp({ onBackToBudget }) {
   const [groupDetail, setGroupDetail] = useState(null);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [activeTab, setActiveTab] = useState('who_owes'); // 'who_owes' | 'expenses' | 'people'
+  const [activeTab, setActiveTabState] = useState(() => {
+    const h = (window.location.hash || '').toLowerCase();
+    if (h.includes('splitex/expenses')) return 'expenses';
+    if (h.includes('splitex/people')) return 'people';
+    return 'who_owes';
+  });
+
+  const setActiveTab = (nextTab) => {
+    setActiveTabState(nextTab);
+    const slug = nextTab === 'who_owes' ? 'who-owes' : nextTab;
+    const targetHash = `#/splitex/${slug}`;
+    if (window.location.hash !== targetHash) {
+      window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${targetHash}`);
+    }
+  };
+
+  useEffect(() => {
+    if (!window.location.hash.startsWith('#/splitex/')) {
+      const slug = activeTab === 'who_owes' ? 'who-owes' : activeTab;
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/splitex/${slug}`);
+    }
+    const onHash = () => {
+      const h = (window.location.hash || '').toLowerCase();
+      if (h.includes('splitex/expenses')) setActiveTabState('expenses');
+      else if (h.includes('splitex/people')) setActiveTabState('people');
+      else if (h.includes('splitex/who-owes')) setActiveTabState('who_owes');
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   // Feedback banners
   const [banner, setBanner] = useState({ type: '', text: '' });
