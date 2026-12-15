@@ -311,13 +311,13 @@ export default function SuperAdminPanel({ notify, onImpersonate }) {
   return (
     <div className="space-y-6">
       {/* Header + Tabs */}
-      <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white rounded-2xl p-4 border border-[#dbe4f0] shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center">
             <Shield className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-slate-900">Super Admin Dashboard</h2>
+            <h2 className="text-lg font-extrabold text-slate-900">Super Admin Dashboard</h2>
             <p className="text-xs text-slate-500">Manage all households, admins, members & impersonation</p>
           </div>
         </div>
@@ -330,7 +330,7 @@ export default function SuperAdminPanel({ notify, onImpersonate }) {
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+      <div className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-[#dbe4f0] shadow-sm">
         {[
           { id: 'overview', label: 'Overview', icon: BarChart3 },
           { id: 'families', label: 'Manage Families', icon: Home },
@@ -343,8 +343,8 @@ export default function SuperAdminPanel({ notify, onImpersonate }) {
             <button
               key={t.id}
               onClick={() => setSaTab(t.id)}
-              className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-semibold transition ${
-                active ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'
+              className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-bold transition ${
+                active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <Icon className="w-4 h-4" />

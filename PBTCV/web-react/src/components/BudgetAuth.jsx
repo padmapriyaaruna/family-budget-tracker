@@ -94,29 +94,36 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx }) {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-teal-900 to-slate-950 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 mb-3 shadow-lg">
-            <Wallet className="w-7 h-7" />
+    <div className="min-h-screen bg-[#eef2f8] flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-md space-y-4">
+        {/* Frosted Top Pill Bar */}
+        <div className="flex items-center justify-between px-1">
+          <div className="inline-flex items-center gap-2">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+              <Wallet className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-extrabold text-slate-900 leading-tight">FamiFi</h1>
+              <p className="text-[11px] font-medium text-slate-500">Family Budget & SplitEx</p>
+            </div>
           </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight">Family Budget Tracker</h1>
-          <p className="text-emerald-200/80 text-sm mt-1">Smart household budgeting, AI insights & SplitEx</p>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#dbe4f0] text-xs font-semibold text-slate-600 shadow-sm">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            Secure Portal
+          </span>
         </div>
 
-        <button
-          onClick={onOpenSplitEx}
-          className="w-full mb-5 flex items-center justify-between px-5 py-3.5 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-500 text-white font-semibold shadow-lg shadow-emerald-950/50 hover:brightness-105 transition"
-        >
-          <span className="flex items-center gap-2.5">
-            <Sparkles className="w-5 h-5" />
-            <span>Open SplitEx (Group Bill Splitting)</span>
-          </span>
-          <ArrowRight className="w-5 h-5" />
-        </button>
+        <div className="bg-white rounded-2xl shadow-sm p-6 border border-[#dbe4f0]">
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              ● Portal Access
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-bold">
+              JWT Protected
+            </span>
+          </div>
 
-        <div className="bg-white/95 backdrop-blur rounded-3xl shadow-2xl p-6 border border-white/20">
-          <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl mb-5">
+          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl mb-5 border border-slate-200/70">
             {[
               { id: 'login', label: 'Sign In' },
               { id: 'invite', label: 'Set Password' },
@@ -130,8 +137,8 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx }) {
                   setError('');
                   setNotice('');
                 }}
-                className={`py-2 text-xs font-semibold rounded-lg transition ${
-                  tab === t.id ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                className={`py-2 text-xs font-bold rounded-lg transition ${
+                  tab === t.id ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {t.label}
@@ -190,9 +197,9 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx }) {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-md transition disabled:opacity-60"
+                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm transition disabled:opacity-60"
               >
-                {loading ? 'Signing in...' : 'Sign In'}
+                {loading ? 'Signing in...' : 'Sign In →'}
               </button>
             </form>
           )}
@@ -291,7 +298,7 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx }) {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-md transition disabled:opacity-60 flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm transition disabled:opacity-60 flex items-center justify-center gap-2"
               >
                 <Users className="w-4 h-4" />
                 <span>{loading ? 'Creating...' : 'Create Family'}</span>
@@ -299,13 +306,34 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx }) {
               {createdToken && (
                 <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs">
                   <p className="font-semibold text-slate-700 mb-1">Your Invite Token (use in Set Password tab):</p>
-                  <code className="block break-all bg-white p-2 rounded border border-slate-200 text-emerald-700 font-mono">
+                  <code className="block break-all bg-white p-2 rounded border border-slate-200 text-indigo-700 font-mono">
                     {createdToken}
                   </code>
                 </div>
               )}
             </form>
           )}
+        </div>
+
+        {/* Sleek SplitEx Card */}
+        <div className="bg-white rounded-2xl p-4 border border-[#dbe4f0] shadow-sm flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+              ● Group Expense Splitting
+            </p>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Track trips & settle shared bills cleanly with SplitEx.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSplitEx}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 shadow-sm transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>SplitEx</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
     </div>

@@ -532,12 +532,12 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
   };
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#eef2f8]">
       {/* Toast */}
       {toast && (
         <div
           className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold text-white ${
-            toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+            toast.type === 'error' ? 'bg-rose-600' : 'bg-indigo-600'
           }`}
         >
           {toast.msg}
@@ -545,16 +545,22 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
       )}
 
       {/* Top Navbar */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#dbe4f0]">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow">
+            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
               <Wallet className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="font-bold text-slate-900 leading-tight">Family Budget Tracker</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="font-extrabold text-slate-900 leading-tight">FamiFi</h1>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 capitalize">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  {user?.role}
+                </span>
+              </div>
               <p className="text-xs text-slate-500">
-                {user?.full_name || user?.email} • <span className="capitalize font-semibold text-emerald-700">{user?.role}</span>
+                {user?.full_name || user?.email}
               </p>
             </div>
           </div>
@@ -604,7 +610,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
             <button
               onClick={onOpenSplitEx}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 text-white text-xs font-semibold shadow-sm hover:brightness-105 transition"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-xs font-bold transition"
             >
               <Sparkles className="w-4 h-4" />
               <span>SplitEx</span>
@@ -645,21 +651,21 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         {/* KPI Strip */}
         {!isSuperAdmin && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
-              <p className="text-xs font-semibold text-slate-500 uppercase">Income ({MONTH_NAMES[month]})</p>
-              <p className="text-2xl font-extrabold text-emerald-600 mt-1">{fmtINR(totalIncome)}</p>
+            <div className="bg-white rounded-2xl p-4 border border-[#dbe4f0] shadow-sm">
+              <p className="text-[11px] font-extrabold text-emerald-700 uppercase tracking-wider">● Income ({MONTH_NAMES[month]})</p>
+              <p className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1.5">{fmtINR(totalIncome)}</p>
             </div>
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
-              <p className="text-xs font-semibold text-slate-500 uppercase">Allocated</p>
-              <p className="text-2xl font-extrabold text-indigo-600 mt-1">{fmtINR(totalAllocated)}</p>
+            <div className="bg-white rounded-2xl p-4 border border-[#dbe4f0] shadow-sm">
+              <p className="text-[11px] font-extrabold text-indigo-700 uppercase tracking-wider">● Allocated</p>
+              <p className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1.5">{fmtINR(totalAllocated)}</p>
             </div>
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
-              <p className="text-xs font-semibold text-slate-500 uppercase">Spent</p>
-              <p className="text-2xl font-extrabold text-rose-600 mt-1">{fmtINR(totalSpent)}</p>
+            <div className="bg-white rounded-2xl p-4 border border-[#dbe4f0] shadow-sm">
+              <p className="text-[11px] font-extrabold text-rose-700 uppercase tracking-wider">● Spent</p>
+              <p className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1.5">{fmtINR(totalSpent)}</p>
             </div>
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
-              <p className="text-xs font-semibold text-slate-500 uppercase">Remaining Balance</p>
-              <p className={`text-2xl font-extrabold mt-1 ${totalBalance < 0 ? 'text-rose-600' : 'text-teal-600'}`}>
+            <div className="bg-white rounded-2xl p-4 border border-[#dbe4f0] shadow-sm">
+              <p className="text-[11px] font-extrabold text-teal-700 uppercase tracking-wider">● Remaining Balance</p>
+              <p className={`text-2xl font-extrabold tabular-nums mt-1.5 ${totalBalance < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                 {fmtINR(totalBalance)}
               </p>
             </div>
@@ -668,7 +674,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
         {/* Navigation Tabs */}
         {!isSuperAdmin && (
-          <div className="flex flex-wrap gap-2 mb-6 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="flex flex-wrap gap-1.5 mb-6 bg-white p-1.5 rounded-2xl border border-[#dbe4f0] shadow-sm">
             {[
               { id: 'income', label: 'Income', icon: Wallet },
               { id: 'allocations', label: 'Allocations', icon: Target },
@@ -683,8 +689,8 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                 <button
                   key={t.id}
                   onClick={() => setActiveTab(t.id)}
-                  className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-semibold transition ${
-                    active ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'
+                  className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-bold transition ${
+                    active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   <Icon className="w-4 h-4" />

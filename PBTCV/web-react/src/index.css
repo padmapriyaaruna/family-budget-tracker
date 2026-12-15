@@ -4,6 +4,10 @@
 
 @layer base {
   body {
-    @apply bg-slate-50 text-slate-900 font-sans;
+    @apply bg-[#eef2f8] text-slate-900 font-sans antialiased;
   }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
