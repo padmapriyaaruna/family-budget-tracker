@@ -100,3 +100,7 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
   - Added a standalone React + Tailwind CSS frontend in `web-react/` connecting to `https://family-budget-api-seyi.onrender.com` for both Family Budget Tracker (all 5 tabs, SuperAdmin, Household Members, AI Chatbot, Telegram linking) and SplitEx (read-only links, invite onboarding with mandatory `upi_id`, roles/access, freeze/unfreeze, expenses, offline UPI/Cash Settle Up with Verify/Partially Settled/Reject).
   - Kept all Streamlit files (`family_expense_tracker.py`, `streamlit_app.py`, `splitex/ui.py`), PostgreSQL schema, and Telegram services untouched.
   - Configured `BudgetTrackerMobile/android/app/build.gradle` (`applicationId 'com.padmapriyae.BudgetTrackerMobile.react'`) and `strings.xml` (`Family Budget Tracker (React)`) to output `BudgetTracker_react.apk` for side-by-side Android installation.
+- **FamiFi Mobile UI Modernization (`BudgetTrackerMobile/`):**
+  - Renamed the side-by-side Android app (`com.padmapriyae.BudgetTrackerMobile.react`, `BudgetTracker_react.apk`) to **FamiFi** (`strings.xml`, `app.json`, `LoginScreen.js`).
+  - Added `src/theme.js` (emerald/teal/slate palette with high-contrast inputs/placeholders) and `src/screens/ReviewAnalyticsScreen.js` (KPI health cards, tap-to-filter category spending bars, Allocated vs. Spent comparison, Spend Type discipline, Payment Modes, and Top Subcategories).
+  - Updated `DashboardScreen.js` (`Analytics & Review` navigation) and `ViewFamilyMembersScreen.js` (**Reset Password** + Invite Token visibility).
