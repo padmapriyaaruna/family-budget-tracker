@@ -145,3 +145,6 @@ Fields are validated and prompted in deterministic order:
   - `web-react/src/api/client.js` provides two JWT-authenticated `axios` instances (`api` using `bt_token` and `splitexApi` using `sx_token`) targeting `VITE_API_BASE_URL` (default `https://family-budget-api-seyi.onrender.com`).
   - Added `POST /api/chatbot` to `api.py` (JWT protected, lazy-initializing `ChatbotEngine` and calling `process_query(...)`) and optional `StaticFiles` mount at `/app` when `web-react/dist` is present.
   - `BudgetTrackerMobile/android/app/build.gradle` uses `applicationId 'com.padmapriyae.BudgetTrackerMobile.react'` and a release `applicationVariants` hook to emit `BudgetTracker_react.apk` without colliding with the original `com.padmapriyae.BudgetTrackerMobile` package.
+- **Chatbot Resilience & API DB Fix (`chatbot_engine.py`, `api.py`):**
+  - Fixed `POST /api/chatbot` in `api.py` to pass `db_connection=db` (`MultiUserDB` instance) instead of `db.conn`.
+  - Added `LLMClient.FALLBACK_MODELS` (`gemini-2.5-flash` -> `gemini-2.5-flash-lite` -> `gemini-2.0-flash` -> `gemini-2.0-flash-lite`) automatic fallback on `503 UNAVAILABLE` / `429 RESOURCE_EXHAUSTED`, plus deterministic SQL & formatting fallback (`_build_fallback_sql`, `_format_results_fallback`) in `ChatbotEngine._handle_data_query()` when all Gemini models are overloaded.

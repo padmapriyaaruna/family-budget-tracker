@@ -33,20 +33,35 @@ class LLMClient:
         self.model = genai.GenerativeModel('gemini-2.5-flash')
         self.chat_session = None
     
+    FALLBACK_MODELS = [
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-2.0-flash',
+        'gemini-2.0-flash-lite',
+    ]
+
     def generate_response(self, prompt: str, system_instruction: str = "") -> str:
-        """Generate a response from Gemini with optional system instruction"""
-        try:
-            full_prompt = f"{system_instruction}\n\n{prompt}" if system_instruction else prompt
-            if self._genai_client is not None:
-                response = self._genai_client.models.generate_content(
-                    model='gemini-2.5-flash',
-                    contents=full_prompt,
-                )
+        """Generate a response from Gemini with automatic model fallback on 503/429."""
+        full_prompt = f"{system_instruction}\n\n{prompt}" if system_instruction else prompt
+        last_err = None
+        for model_name in self.FALLBACK_MODELS:
+            try:
+                if self._genai_client is not None:
+                    response = self._genai_client.models.generate_content(
+                        model=model_name,
+                        contents=full_prompt,
+                    )
+                    return response.text
+                m = genai.GenerativeModel(model_name)
+                response = m.generate_content(full_prompt)
                 return response.text
-            response = self.model.generate_content(full_prompt)
-            return response.text
-        except Exception as e:
-            return f"⚠️ Error communicating with AI: {str(e)}"
+            except Exception as e:
+                last_err = e
+                err_str = str(e).lower()
+                if any(k in err_str for k in ('503', 'unavailable', '429', 'resource_exhausted', 'overloaded', '404', 'not_found')):
+                    continue
+                return f"⚠️ Error communicating with AI: {str(e)}"
+        return f"⚠️ Error communicating with AI: {str(last_err)}"
     
     def start_chat(self, system_instruction: str = ""):
         """Start a chat session with context"""
@@ -490,15 +505,19 @@ If asked about non-budget topics, politely redirect:
             sql_query, explanation = self.sql_engine.generate_sql(
                 query, user_id, family_id, role, categories=user_cats, subcategories=user_subs
             )
-            
+
+            # Fallback SQL if Gemini was temporarily unavailable (503/429) during SQL generation
+            if not sql_query or sql_query in ("ERROR", "UNSAFE_QUERY") and "⚠️" in str(explanation):
+                sql_query = self._build_fallback_sql(query)
+
             # DEBUG: Print details
             print(f"🔍 DEBUG - Role: {role}, User ID: {user_id}, Family ID: {family_id}")
             print(f"🔍 DEBUG - SQL: {sql_query}")
-            
+
             if sql_query == "UNSAFE_QUERY":
                 print(f"🔍 DEBUG - Query blocked: {explanation}")
                 return f"I cannot process this query due to security restrictions.\n\n[DEBUG: {explanation}]"
-            
+
             # Execute query using dedicated chatbot method
             results = db_connection.execute_chatbot_query(
                 sql_query=sql_query,
@@ -506,10 +525,10 @@ If asked about non-budget topics, politely redirect:
                 family_id=family_id,
                 role=role
             )
-            
+
             # Format results for LLM
             results_text = "\n".join([str(row) for row in results])
-            
+
             # Generate natural language response
             prompt = f"""
 {system_instruction}
@@ -523,8 +542,10 @@ Based on these results, provide a clear, conversational answer to the user's que
 Remember: NO code, NO SQL, just explain the data in simple terms with proper formatting.
 If results are empty, say "No data found for this query."
 """
-            
+
             response = self.llm.generate_response(prompt)
+            if response.startswith("⚠️ Error communicating with AI:"):
+                return self._format_results_fallback(query, results)
             return response
             
         except Exception as e:
@@ -533,6 +554,64 @@ If results are empty, say "No data found for this query."
             print(f"🔍 DEBUG - Exception: {error_trace}")
             return f"I encountered an issue retrieving your data.\n\n[DEBUG Error: {str(e)}]"
     
+    def _build_fallback_sql(self, query: str) -> str:
+        """Deterministic SQL fallback when Gemini is temporarily unavailable (503/429)."""
+        from datetime import datetime
+        q = query.lower()
+        ym = datetime.now().strftime("%Y-%m")
+        if "unnecessary" in q:
+            return (
+                f"SELECT date, category, subcategory, amount, payment_mode, comment "
+                f"FROM expenses WHERE spend_type = 'Unnecessary' AND date LIKE '{ym}%' "
+                f"ORDER BY date DESC LIMIT 50"
+            )
+        if "necessary" in q:
+            return (
+                f"SELECT date, category, subcategory, amount, payment_mode, comment "
+                f"FROM expenses WHERE spend_type = 'Necessary' AND date LIKE '{ym}%' "
+                f"ORDER BY date DESC LIMIT 50"
+            )
+        if any(k in q for k in ("income", "earned", "salary")):
+            return (
+                f"SELECT date, source, amount FROM income "
+                f"WHERE date LIKE '{ym}%' ORDER BY date DESC LIMIT 50"
+            )
+        if any(k in q for k in ("allocation", "budget", "remaining")):
+            now = datetime.now()
+            return (
+                f"SELECT category, allocated_amount, spent_amount, "
+                f"(allocated_amount - spent_amount) AS balance "
+                f"FROM allocations WHERE year = {now.year} AND month = {now.month}"
+            )
+        return (
+            f"SELECT date, category, subcategory, amount, spend_type, comment "
+            f"FROM expenses WHERE date LIKE '{ym}%' ORDER BY date DESC LIMIT 50"
+        )
+
+    def _format_results_fallback(self, query: str, results: list) -> str:
+        """Format database rows cleanly without LLM when Gemini is overloaded."""
+        if not results:
+            return "No data found for this query in the current period."
+        lines = ["Here is what I found in your records (AI summary temporarily busy, showing direct data):\n"]
+        total = 0.0
+        has_amount = False
+        for row in results[:20]:
+            if isinstance(row, dict):
+                amt = row.get("amount") or row.get("allocated_amount")
+                if amt is not None:
+                    try:
+                        total += float(amt)
+                        has_amount = True
+                    except Exception:
+                        pass
+                parts = [f"{k}: {v}" for k, v in row.items() if v not in (None, "")]
+                lines.append("• " + " | ".join(parts))
+            else:
+                lines.append("• " + " | ".join(str(x) for x in row))
+        if has_amount:
+            lines.append(f"\n**Total:** ₹{total:,.2f} ({len(results)} record{'s' if len(results) != 1 else ''})")
+        return "\n".join(lines)
+
     def _handle_general_query(self, query: str, system_instruction: str) -> str:
         """Handle general questions using RAG document retrieval"""
         # Retrieve relevant documentation

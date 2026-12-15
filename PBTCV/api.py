@@ -2105,7 +2105,7 @@ def query_chatbot(request: ChatbotRequest, current_user: dict = Depends(verify_j
             family_id=int(user.get("household_id") or 0),
             role=user.get("role", "member"),
             full_name=user.get("full_name") or user.get("email") or "User",
-            db_connection=db.conn,
+            db_connection=db,
         )
         return {"status": "success", "data": {"answer": answer}}
     except HTTPException:
