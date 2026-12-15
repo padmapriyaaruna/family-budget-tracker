@@ -216,8 +216,13 @@ Table: expenses
 - amount (NUMERIC) - Expense amount
 - payment_mode (TEXT) - e.g., 'UPI', 'Credit Card', 'Debit Card', 'Netbanking', 'Cash'
 - payment_details (TEXT) - Bank, card, or UPI ID details
+- spend_type (TEXT) - 'Necessary' or 'Unnecessary'
 - comment (TEXT) - Optional notes
 - created_at (TIMESTAMP)
+
+SPEND TYPE QUERY GUIDE:
+- "unnecessary", "avoidable", "non-essential" → spend_type = 'Unnecessary'
+- "necessary", "essential" → spend_type = 'Necessary'
 
 SUBCATEGORY QUERY MAPPING GUIDE:
 When users ask about expenses, check if they mention any of these terms and map to subcategory:
@@ -240,6 +245,9 @@ SQL: SELECT * FROM expenses WHERE subcategory = 'House Rent'
 
 Example 3: "Total spending on groceries this month"
 SQL: SELECT SUM(amount) FROM expenses WHERE (subcategory = 'Grocery - Online' OR subcategory = 'Grocery - Offline') AND EXTRACT(MONTH FROM date::date) = EXTRACT(MONTH FROM CURRENT_DATE)
+
+Example 4: "What are the unnecessary spendings for this month?"
+SQL: SELECT date, category, subcategory, amount, payment_mode, comment FROM expenses WHERE spend_type = 'Unnecessary' AND date LIKE TO_CHAR(CURRENT_DATE, 'YYYY-MM') || '%' ORDER BY date DESC
 
 MONTH NAME TO NUMBER MAPPING:
 - January = 1, February = 2, March = 3, April = 4, May = 5, June = 6
@@ -506,8 +514,8 @@ If asked about non-budget topics, politely redirect:
                 query, user_id, family_id, role, categories=user_cats, subcategories=user_subs
             )
 
-            # Fallback SQL if Gemini was temporarily unavailable (503/429) during SQL generation
-            if not sql_query or sql_query in ("ERROR", "UNSAFE_QUERY") and "⚠️" in str(explanation):
+            # Fallback SQL if Gemini was temporarily unavailable (503/429) or overly cautious on a safe spend_type query
+            if not sql_query or (sql_query in ("ERROR", "UNSAFE_QUERY") and ("⚠️" in str(explanation) or any(k in query.lower() for k in ("unnecessary", "necessary", "spend", "expense", "income", "budget", "allocation")))):
                 sql_query = self._build_fallback_sql(query)
 
             # DEBUG: Print details
