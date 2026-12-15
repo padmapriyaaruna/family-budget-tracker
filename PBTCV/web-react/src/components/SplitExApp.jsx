@@ -28,7 +28,7 @@ import { splitexApi, fmtINR } from '../api/client';
 const getErr = (err, fallback = 'Something went wrong') =>
   err?.response?.data?.detail || err?.response?.data?.message || err?.message || fallback;
 
-export default function SplitExApp({ onBackToBudget }) {
+export default function SplitExApp({ onBackToBudget, sessionNotice = '' }) {
   const [inviteToken, setInviteToken] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('splitex_invite') || '';
@@ -81,19 +81,32 @@ export default function SplitExApp({ onBackToBudget }) {
   };
 
   useEffect(() => {
-    if (!window.location.hash.startsWith('#/splitex/')) {
+    if (!user) {
+      if (window.location.hash !== '#/splitex/login') {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/splitex/login`);
+      }
+    } else if (!window.location.hash.startsWith('#/splitex/') || window.location.hash === '#/splitex/login') {
       const slug = activeTab === 'who_owes' ? 'who-owes' : activeTab;
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/splitex/${slug}`);
     }
     const onHash = () => {
       const h = (window.location.hash || '').toLowerCase();
+      if (user && (h === '#/splitex/login' || h === '#/login' || h === '' || h === '#')) {
+        handleLogout();
+        return;
+      }
       if (h.includes('splitex/expenses')) setActiveTabState('expenses');
       else if (h.includes('splitex/people')) setActiveTabState('people');
       else if (h.includes('splitex/who-owes')) setActiveTabState('who_owes');
     };
+    const onTimeout = () => handleLogout();
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+    window.addEventListener('famifi:session-timeout', onTimeout);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('famifi:session-timeout', onTimeout);
+    };
+  }, [user]);
 
   // Feedback banners
   const [banner, setBanner] = useState({ type: '', text: '' });
@@ -167,16 +180,20 @@ export default function SplitExApp({ onBackToBudget }) {
   }, [inviteToken, loadInviteContext]);
 
   const loadGroups = useCallback(async () => {
-    if (!user) return;
+    if (!user || !localStorage.getItem('sx_token')) return;
     setLoadingGroups(true);
     try {
       const res = await splitexApi.get('/api/splitex/groups');
-      const list = res.data?.groups || res.data?.data || [];
-      setGroups(list);
-      if (list.length > 0 && !selectedGroupId) {
+      const list = res.data?.groups || res.data?.data?.groups || res.data?.data || [];
+      setGroups(Array.isArray(list) ? list : []);
+      if (Array.isArray(list) && list.length > 0 && !selectedGroupId) {
         setSelectedGroupId(list[0].id);
       }
     } catch (err) {
+      if (err?.response?.status === 401) {
+        handleLogout();
+        return;
+      }
       flash('error', getErr(err, 'Failed to load groups'));
     } finally {
       setLoadingGroups(false);
@@ -184,12 +201,16 @@ export default function SplitExApp({ onBackToBudget }) {
   }, [user, selectedGroupId]);
 
   const loadGroupDetail = useCallback(async (gid) => {
-    if (!gid) return;
+    if (!gid || !localStorage.getItem('sx_token')) return;
     setLoadingDetail(true);
     try {
       const res = await splitexApi.get(`/api/splitex/groups/${gid}`);
       setGroupDetail(res.data?.data || res.data);
     } catch (err) {
+      if (err?.response?.status === 401) {
+        handleLogout();
+        return;
+      }
       flash('error', getErr(err, 'Failed to load group details'));
     } finally {
       setLoadingDetail(false);
@@ -215,13 +236,18 @@ export default function SplitExApp({ onBackToBudget }) {
     setGroups([]);
     setSelectedGroupId(null);
     setGroupDetail(null);
+    if (window.location.hash !== '#/splitex/login') {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/splitex/login`);
+    }
   };
 
   const completeAuth = async (res) => {
-    const token = res.data?.token || res.data?.access_token;
-    const u = res.data?.user || res.data;
+    const payload = res.data?.data || res.data || {};
+    const token = payload.token || payload.access_token;
+    const u = payload.user || payload;
     if (token) localStorage.setItem('sx_token', token);
     localStorage.setItem('sx_user', JSON.stringify(u));
+    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}#/splitex/who-owes`);
     setUser(u);
 
     // If registering/logging in via personal invite link, link the member
@@ -772,6 +798,11 @@ export default function SplitExApp({ onBackToBudget }) {
             )}
           </div>
 
+          {sessionNotice && !authErr && (
+            <div className="mb-4 p-3 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs">
+              {sessionNotice}
+            </div>
+          )}
           {authErr && (
             <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" /> {authErr}

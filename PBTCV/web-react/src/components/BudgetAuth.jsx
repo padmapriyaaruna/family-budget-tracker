@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Wallet, KeyRound, Users, Sparkles, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { api } from '../api/client';
 
-export default function BudgetAuth({ onLogin, onOpenSplitEx }) {
+export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' }) {
+  useEffect(() => {
+    if (window.location.hash !== '#/login') {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/login`);
+    }
+  }, []);
   const [tab, setTab] = useState('login'); // 'login' | 'invite' | 'create'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -146,6 +151,11 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx }) {
             ))}
           </div>
 
+          {sessionNotice && !error && (
+            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+              {sessionNotice}
+            </div>
+          )}
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
               {error}

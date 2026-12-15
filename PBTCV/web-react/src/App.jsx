@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import BudgetAuth from './components/BudgetAuth';
 import BudgetDashboard from './components/BudgetDashboard';
 import SplitExApp from './components/SplitExApp';
+
+const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 export default function App() {
   const [mode, setMode] = useState(() => {
@@ -20,6 +22,7 @@ export default function App() {
       return null;
     }
   });
+  const [sessionNotice, setSessionNotice] = useState('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -31,33 +34,108 @@ export default function App() {
   const openSplitEx = () => {
     localStorage.setItem('sx_active', '1');
     setMode('splitex');
+    const sxTok = localStorage.getItem('sx_token');
+    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${sxTok ? '#/splitex/who-owes' : '#/splitex/login'}`);
   };
 
   const backToBudget = () => {
     localStorage.removeItem('sx_active');
     setMode('budget');
+    const nextHash = btUser
+      ? btUser.role === 'superadmin'
+        ? '#/superadmin/overview'
+        : '#/expenses'
+      : '#/login';
+    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
   };
 
-  const handleBtLogout = () => {
+  const handleBtLogout = useCallback((reason = '') => {
     localStorage.removeItem('bt_token');
     localStorage.removeItem('bt_user');
     localStorage.removeItem('sa_backup_token');
     localStorage.removeItem('sa_backup_user');
     setBtUser(null);
+    if (reason) setSessionNotice(reason);
+    if (window.location.hash !== '#/login') {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/login`);
+    }
+  }, []);
+
+  const handleBtLogin = (userData) => {
+    setSessionNotice('');
+    setBtUser(userData);
+    const targetHash = userData?.role === 'superadmin' ? '#/superadmin/overview' : '#/expenses';
+    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${targetHash}`);
   };
 
+  // Browser Back -> if returning to #/login while logged in, auto-logout cleanly
+  useEffect(() => {
+    const onHashOrPop = () => {
+      const h = (window.location.hash || '').toLowerCase();
+      if (mode === 'budget' && btUser && (h === '' || h === '#' || h === '#/login')) {
+        handleBtLogout();
+      }
+      if (mode === 'splitex' && (h === '' || h === '#' || h === '#/login')) {
+        localStorage.removeItem('sx_active');
+        setMode('budget');
+        if (btUser) handleBtLogout();
+      }
+    };
+    window.addEventListener('hashchange', onHashOrPop);
+    window.addEventListener('popstate', onHashOrPop);
+    return () => {
+      window.removeEventListener('hashchange', onHashOrPop);
+      window.removeEventListener('popstate', onHashOrPop);
+    };
+  }, [mode, btUser, handleBtLogout]);
+
+  // 5-minute inactivity auto-logout across Budget & SplitEx
+  useEffect(() => {
+    const isLoggedIn = Boolean(btUser || localStorage.getItem('sx_token'));
+    if (!isLoggedIn) return;
+
+    let timerId = null;
+    const triggerTimeout = () => {
+      localStorage.removeItem('bt_token');
+      localStorage.removeItem('bt_user');
+      localStorage.removeItem('sa_backup_token');
+      localStorage.removeItem('sa_backup_user');
+      localStorage.removeItem('sx_token');
+      localStorage.removeItem('sx_user');
+      setBtUser(null);
+      setSessionNotice('Session timed out after 5 minutes of inactivity. Please sign in again.');
+      const target = mode === 'splitex' ? '#/splitex/login' : '#/login';
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${target}`);
+      window.dispatchEvent(new Event('famifi:session-timeout'));
+    };
+
+    const resetTimer = () => {
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(triggerTimeout, INACTIVITY_TIMEOUT_MS);
+    };
+
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      if (timerId) clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [btUser, mode]);
+
   if (mode === 'splitex') {
-    return <SplitExApp onBackToBudget={backToBudget} />;
+    return <SplitExApp onBackToBudget={backToBudget} sessionNotice={sessionNotice} />;
   }
 
   if (!btUser) {
-    return <BudgetAuth onLogin={setBtUser} onOpenSplitEx={openSplitEx} />;
+    return <BudgetAuth onLogin={handleBtLogin} onOpenSplitEx={openSplitEx} sessionNotice={sessionNotice} />;
   }
 
   return (
     <BudgetDashboard
       user={btUser}
-      onLogout={handleBtLogout}
+      onLogout={() => handleBtLogout('')}
       onOpenSplitEx={openSplitEx}
       onSwitchUser={setBtUser}
     />
