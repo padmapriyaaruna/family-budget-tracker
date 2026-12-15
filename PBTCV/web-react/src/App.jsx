@@ -32,21 +32,31 @@ export default function App() {
   }, []);
 
   const openSplitEx = () => {
+    // Switching to SplitEx logs out Budget Tracker and starts SplitEx fresh at login
+    localStorage.removeItem('bt_token');
+    localStorage.removeItem('bt_user');
+    localStorage.removeItem('sa_backup_token');
+    localStorage.removeItem('sa_backup_user');
+    localStorage.removeItem('sx_token');
+    localStorage.removeItem('sx_user');
+    setBtUser(null);
     localStorage.setItem('sx_active', '1');
     setMode('splitex');
-    const sxTok = localStorage.getItem('sx_token');
-    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${sxTok ? '#/splitex/who-owes' : '#/splitex/login'}`);
+    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}#/splitex/login`);
   };
 
   const backToBudget = () => {
+    // Returning to Budget Tracker logs out SplitEx and starts Budget Tracker fresh at login
     localStorage.removeItem('sx_active');
+    localStorage.removeItem('sx_token');
+    localStorage.removeItem('sx_user');
+    localStorage.removeItem('bt_token');
+    localStorage.removeItem('bt_user');
+    localStorage.removeItem('sa_backup_token');
+    localStorage.removeItem('sa_backup_user');
+    setBtUser(null);
     setMode('budget');
-    const nextHash = btUser
-      ? btUser.role === 'superadmin'
-        ? '#/superadmin/overview'
-        : '#/expenses'
-      : '#/login';
-    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
+    window.history.pushState(null, '', `${window.location.pathname}${window.location.search}#/login`);
   };
 
   const handleBtLogout = useCallback((reason = '') => {
