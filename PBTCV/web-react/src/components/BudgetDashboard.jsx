@@ -1471,16 +1471,23 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
               <h3 className="font-bold text-lg">🤖 Telegram Bot Integration</h3>
               <button onClick={() => setTgOpen(false)}><X className="w-5 h-5 text-slate-400" /></button>
             </div>
-            {tgStatus?.linked ? (
+            {tgStatus?.connected || tgStatus?.linked ? (
               <div className="space-y-3">
-                <p className="text-sm text-emerald-700 font-semibold">✅ Your Telegram account is linked!</p>
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 font-semibold">
+                  ✅ Telegram is already connected!
+                  {tgStatus?.telegram_chat_id ? (
+                    <span className="block text-xs font-normal text-emerald-700 mt-1">
+                      Chat ID: {tgStatus.telegram_chat_id}
+                    </span>
+                  ) : null}
+                </div>
                 <button
                   onClick={async () => {
                     await api.post('/api/telegram/unlink');
-                    setTgStatus({ linked: false });
+                    setTgStatus({ connected: false, linked: false });
                     setTgLinkInfo(null);
                   }}
-                  className="w-full py-2.5 rounded-xl bg-rose-600 text-white font-semibold text-sm"
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm"
                 >
                   Unlink Telegram
                 </button>
@@ -1497,17 +1504,22 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                 >
                   Generate Link Token
                 </button>
-                {tgLinkInfo && (
-                  <div className="p-3 rounded-xl bg-slate-100 text-xs space-y-2">
-                    {tgLinkInfo.deep_link && (
-                      <a href={tgLinkInfo.deep_link} target="_blank" rel="noreferrer" className="block text-center py-2 rounded-lg bg-sky-600 text-white font-semibold">
-                        Open in Telegram
-                      </a>
-                    )}
-                    <p>Or send to <b>@{tgLinkInfo.bot_username || 'bdgttrac_bot'}</b>:</p>
-                    <code className="block bg-white p-2 rounded border border-slate-200">/start {tgLinkInfo.token}</code>
-                  </div>
-                )}
+                {tgLinkInfo && (() => {
+                  const dl = tgLinkInfo.deep_link || '';
+                  const tok = tgLinkInfo.token || (dl.includes('?start=') ? dl.split('?start=')[1] : '');
+                  const bot = tgLinkInfo.bot_username || (dl.match(/t\.me\/([^?]+)/)?.[1]) || 'bdgttrac_bot';
+                  return (
+                    <div className="p-3 rounded-xl bg-slate-100 text-xs space-y-2">
+                      {dl && (
+                        <a href={dl} target="_blank" rel="noreferrer" className="block text-center py-2 rounded-lg bg-sky-600 text-white font-semibold">
+                          Open in Telegram
+                        </a>
+                      )}
+                      <p>Or send to <b>@{bot}</b>:</p>
+                      <code className="block bg-white p-2 rounded border border-slate-200 break-all">/start {tok}</code>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
