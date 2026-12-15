@@ -135,7 +135,8 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
       setLoading(true);
       try {
         const res = await api.get('/api/admin/households');
-        setSaHouseholds(res.data?.data || []);
+        const rawHouseholds = res.data?.data?.households ?? res.data?.data ?? [];
+        setSaHouseholds(Array.isArray(rawHouseholds) ? rawHouseholds : []);
       } catch (e) {
         console.error(e);
       } finally {
@@ -630,7 +631,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
               </button>
             </div>
             <div className="space-y-3">
-              {saHouseholds.map((h) => (
+              {(Array.isArray(saHouseholds) ? saHouseholds : []).map((h) => (
                 <div key={h.id} className="p-4 rounded-xl border border-slate-200 flex items-center justify-between">
                   <div>
                     <p className="font-bold text-slate-900">{h.name}</p>
