@@ -77,6 +77,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
   const [subcatOptions, setSubcatOptions] = useState([...DEFAULT_SUBCATEGORIES, CUSTOM_SUBCAT]);
   const [pdOptions, setPdOptions] = useState([CUSTOM_PD]);
   const [balanceSheet, setBalanceSheet] = useState({ is_admin: isAdmin, members: [] });
+  const [bsError, setBsError] = useState('');
   const [loading, setLoading] = useState(false);
 
   // Forms
@@ -153,6 +154,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
     }
 
     setLoading(true);
+    setBsError('');
     try {
       const [incR, allocR, expR, subR, pdR, bsR] = await Promise.all([
         api.get(`/api/income/${user.id}`, { params: { year, month } }),
@@ -160,7 +162,10 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         api.get(`/api/expenses/${user.id}`, { params: { year, month } }),
         api.get(`/api/expenses/subcategories/${user.id}`).catch(() => ({ data: { data: DEFAULT_SUBCATEGORIES } })),
         api.get(`/api/expenses/payment-details/${user.id}`).catch(() => ({ data: { data: [] } })),
-        api.get(`/api/balance-sheet/${user.id}`).catch(() => ({ data: { data: { is_admin: isAdmin, members: [] } } })),
+        api.get(`/api/balance-sheet/${user.id}`).catch((err) => {
+          setBsError(err?.response?.data?.detail || err?.message || 'Failed to load balance sheet from server.');
+          return { data: { data: { is_admin: isAdmin, members: [] } } };
+        }),
       ]);
 
       setIncomes(incR.data?.data || []);
@@ -180,9 +185,53 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         setExpPayDetails(pds[0]);
       }
 
-      const bsData = bsR.data?.data || { is_admin: isAdmin, members: [] };
+      const rawBsMembers = bsR.data?.data?.members;
+      let bsData = {
+        is_admin: bsR.data?.data?.is_admin ?? isAdmin,
+        members: Array.isArray(rawBsMembers) ? rawBsMembers : [],
+      };
+      if (bsData.members.length === 0 && (allocList.length > 0 || (expR.data?.data || []).length > 0)) {
+        const expList = expR.data?.data || [];
+        const catMap = {};
+        allocList.forEach((a) => {
+          const cat = a.Category || a.category;
+          if (!cat) return;
+          catMap[cat] = {
+            category: cat,
+            allocated: Number(a['Allocated Amount'] ?? a.allocated_amount) || 0,
+            spent: Number(a['Spent Amount'] ?? a.spent_amount) || 0,
+          };
+        });
+        expList.forEach((e) => {
+          const cat = e.Category || e.category;
+          if (!cat) return;
+          if (!catMap[cat]) catMap[cat] = { category: cat, allocated: 0, spent: 0 };
+        });
+        const rows = Object.values(catMap).map((r) => ({
+          ...r,
+          balance: Number((r.allocated - r.spent).toFixed(2)),
+        }));
+        bsData = {
+          is_admin: isAdmin,
+          members: [
+            {
+              user_id: user.id,
+              full_name: user.full_name || 'Self',
+              role: user.role,
+              relationship: user.relationship || 'Self',
+              is_self: true,
+              years: {
+                [String(year)]: {
+                  yearly_cumulative: rows,
+                  months: { [String(month)]: rows },
+                },
+              },
+            },
+          ],
+        };
+      }
       setBalanceSheet(bsData);
-      if ((bsData.members || []).length > 0) {
+      if (bsData.members.length > 0) {
         const selfM = bsData.members.find((m) => m.is_self) || bsData.members[0];
         setExpandedMembers((prev) => (Object.keys(prev).length === 0 ? { [selfM.user_id]: true } : prev));
       }
@@ -1224,7 +1273,19 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         {/* TAB 5: ₹ BALANCE SHEET */}
         {!isSuperAdmin && activeTab === 'balance_sheet' && (
           <div className="space-y-4">
-            {(balanceSheet.members || []).length === 0 ? (
+            {bsError && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-900">
+                <span>⚠️ {bsError}</span>
+                <button
+                  type="button"
+                  onClick={loadAll}
+                  className="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {(Array.isArray(balanceSheet?.members) ? balanceSheet.members : []).length === 0 ? (
               <div className="bg-white rounded-2xl p-6 border border-slate-200 text-sm text-slate-500">
                 No allocation or expense data found.
               </div>
