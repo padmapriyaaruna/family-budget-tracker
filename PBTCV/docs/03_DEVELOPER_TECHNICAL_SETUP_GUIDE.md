@@ -187,3 +187,5 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **Family Admin Manage Members Tab (`BudgetDashboard.jsx` & `api.py`):**
   - Added `POST /api/households/{household_id}/members/{member_id}/reset-password` (for Family Admin & Super Admin) returning a new `invite_token`.
   - Added dedicated `Manage Members` tab (`#/manage-members`) for Family Admins with Add New Member (`Relationship` selector + copyable invite token), Current Family Members list (pending invite status + expandable token), Reset Password, and Delete Member confirmation modal.
+- **Interactive Review Analytics Board (`ReviewAnalyticsBoard.jsx`):**
+  - Removed the inline Household Members card from the `Review` tab and replaced it with a Recharts-powered interactive analytics board (`recharts` in `web-react/package.json`): KPI health strip (Liquidity, Net Savings Rate, Budget Utilization, Transactions), click-to-filter **Spending by Category** donut chart, **Allocated vs. Spent** grouped bar chart, **Daily / Cumulative** spending velocity area chart, **Spend Type** & **Payment Mode** breakdowns, **Top Subcategories**, and an Excel-filtered **Allocation Health Matrix**.

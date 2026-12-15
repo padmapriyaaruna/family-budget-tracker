@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import ColumnFilterHeader from './ColumnFilterHeader';
 import SuperAdminPanel from './SuperAdminPanel';
+import ReviewAnalyticsBoard from './ReviewAnalyticsBoard';
 import {
   api, fmtINR, MONTH_NAMES, DEFAULT_SUBCATEGORIES, PAYMENT_MODES
 } from '../api/client';
@@ -1014,62 +1015,13 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
         {/* TAB 4: REVIEW */}
         {!isSuperAdmin && activeTab === 'review' && (
-          <div className="space-y-6">
-            <div className="grid md:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                <h2 className="font-bold text-slate-900 mb-3">Spend Type Breakdown</h2>
-                <div className="space-y-3">
-                  <div className="flex justify-between p-3 rounded-xl bg-emerald-50">
-                    <span className="font-semibold text-emerald-900">Necessary</span>
-                    <span className="font-bold text-emerald-700">{fmtINR(necessaryTotal)}</span>
-                  </div>
-                  <div className="flex justify-between p-3 rounded-xl bg-rose-50">
-                    <span className="font-semibold text-rose-900">Unnecessary</span>
-                    <span className="font-bold text-rose-700">{fmtINR(unnecessaryTotal)}</span>
-                  </div>
-                </div>
-              </div>
-
-              {isAdmin && (
-                <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                  <h2 className="font-bold text-slate-900 mb-3 flex items-center gap-2">
-                    <Users className="w-5 h-5 text-emerald-600" /> Household Members ({familyMembers.length})
-                  </h2>
-                  <form onSubmit={handleAddFamilyMember} className="grid grid-cols-3 gap-2 mb-3">
-                    <input type="text" required value={newMemName} onChange={(e) => setNewMemName(e.target.value)} placeholder="Name" className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs" />
-                    <input type="email" required value={newMemEmail} onChange={(e) => setNewMemEmail(e.target.value)} placeholder="Email" className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs" />
-                    <div className="flex gap-1">
-                      <input type="text" required value={newMemRel} onChange={(e) => setNewMemRel(e.target.value)} placeholder="Relation" className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
-                      <button type="submit" className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Add</button>
-                    </div>
-                  </form>
-                  {lastInviteToken && (
-                    <div className="mb-3 p-2 rounded-lg bg-emerald-50 text-xs text-emerald-800 break-all">
-                      Invite Token: <b>{lastInviteToken}</b>
-                    </div>
-                  )}
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {(Array.isArray(familyMembers) ? familyMembers : []).map((m) => (
-                      <div key={m.id} className="flex items-center justify-between text-xs p-2 rounded-lg bg-slate-50">
-                        <span><b>{m.full_name}</b> ({m.email}) — {m.role}</span>
-                        {m.role !== 'admin' && (
-                          <button
-                            onClick={async () => {
-                              await api.delete(`/api/households/${user.household_id}/members/${m.id}`);
-                              loadAll();
-                            }}
-                            className="text-rose-600 font-semibold"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+          <ReviewAnalyticsBoard
+            month={month}
+            year={year}
+            incomes={incomes}
+            allocations={allocations}
+            expenses={expenses}
+          />
         )}
 
         {/* TAB 6: MANAGE MEMBERS (ADMIN) */}
