@@ -1962,6 +1962,49 @@ async def telegram_webhook(
 app.include_router(init_splitex_router(db))
 
 
+# ==================== Budget Assistant Chatbot Endpoint ====================
+
+class ChatbotRequest(BaseModel):
+    query: str
+
+
+_api_chatbot_engine = None
+
+
+@app.post("/api/chatbot")
+def query_chatbot(request: ChatbotRequest, current_user: dict = Depends(verify_jwt_token)):
+    """Answer user budget or app questions via ChatbotEngine."""
+    global _api_chatbot_engine
+    try:
+        if _api_chatbot_engine is None:
+            from chatbot_engine import ChatbotEngine
+            _api_chatbot_engine = ChatbotEngine(docs_directory=os.path.dirname(os.path.abspath(__file__)))
+        user = db.get_user_by_id(current_user["user_id"])
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        db._ensure_connection()
+        answer = _api_chatbot_engine.process_query(
+            query=request.query,
+            user_id=int(user["id"]),
+            family_id=int(user.get("household_id") or 0),
+            role=user.get("role", "member"),
+            full_name=user.get("full_name") or user.get("email") or "User",
+            db_connection=db.conn,
+        )
+        return {"status": "success", "data": {"answer": answer}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Chatbot error: {str(e)}")
+
+
+# ==================== Optional React Web App Static Mount ====================
+_react_dist_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-react", "dist")
+if os.path.isdir(_react_dist_dir):
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/app", StaticFiles(directory=_react_dist_dir, html=True), name="react_web")
+
+
 # ==================== Health Check ====================
 
 @app.get("/")

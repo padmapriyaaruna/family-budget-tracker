@@ -165,3 +165,16 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **Member Creation Payload:** `POST /api/splitex/groups/{group_id}/members` accepts `{ name, upi_id?, member_role? }` (`'member'` | `'admin'` | `'co_owner'`).
 - **Telegram SplitEx Callbacks:** `splitex_payoff:<idx>`, `splitex_vfull:<idx>`, and `splitex_vpart:<idx>` handle payer offline initiation and receiver full/partial verification in `splitex/telegram.py`.
 - **Reject Settlement Endpoint:** `POST /api/splitex/groups/{group_id}/settle-reject` (`{ from_id, to_id }`) cancels a pending settlement claim and re-enables **Settle Up** for the debtor.
+
+
+---
+
+### 3.10 React Web App (`web-react/`) & Side-by-Side Android APK Setup
+- **React Web App (`web-react/`):**
+  - Build locally: `Set-Location web-react; npm.cmd install; npm.cmd run build` (outputs `web-react/dist`, also optionally served by `api.py` at `/app`).
+  - Render Static Site settings: Root Directory `web-react`, Build Command `npm install && npm run build`, Publish Directory `dist` (no new environment variables required; defaults to `https://family-budget-api-seyi.onrender.com`, overridable via `VITE_API_BASE_URL`).
+- **Chatbot API Endpoint:** `POST /api/chatbot` (`{ query }`, requires `Authorization: Bearer <jwt_token>`) returns `{ status: "success", data: { reply } }`.
+- **Side-by-Side Android APK (`BudgetTracker_react.apk`):**
+  - `BudgetTrackerMobile/android/app/build.gradle`: `applicationId 'com.padmapriyae.BudgetTrackerMobile.react'` and release `outputFileName = "BudgetTracker_react.apk"`.
+  - `BudgetTrackerMobile/android/app/src/main/res/values/strings.xml`: `app_name` set to `Family Budget Tracker (React)`.
+  - Build command: `Set-Location BudgetTrackerMobile\android; .\gradlew.bat assembleRelease` -> outputs `BudgetTrackerMobile/android/app/build/outputs/apk/release/BudgetTracker_react.apk`.

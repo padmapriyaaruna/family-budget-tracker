@@ -95,3 +95,8 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
   - Disabled Online Payment (`Coming Soon`); each creditor debt row has an independent **Settle Up** button opening **Offline → UPI** (showing only that creditor's `upi_id` with a Copy button, or `"UPI ID not provided by this user"`) or **Offline → Cash**.
   - Removed `upi_id` from all other views (member lists, summaries, cards).
   - Creditors see **Verify** (full settlement), **Partially Settled** (inline/modal partial amount input `> 0` and `< owed_amount`, reducing owed balance and re-enabling Settle Up), and **Reject** (cancels claim without altering balance and re-enables Settle Up).
+
+- **React (Vite) + Tailwind CSS Web App (`web-react/`) & Side-by-Side Android Build:**
+  - Added a standalone React + Tailwind CSS frontend in `web-react/` connecting to `https://family-budget-api-seyi.onrender.com` for both Family Budget Tracker (all 5 tabs, SuperAdmin, Household Members, AI Chatbot, Telegram linking) and SplitEx (read-only links, invite onboarding with mandatory `upi_id`, roles/access, freeze/unfreeze, expenses, offline UPI/Cash Settle Up with Verify/Partially Settled/Reject).
+  - Kept all Streamlit files (`family_expense_tracker.py`, `streamlit_app.py`, `splitex/ui.py`), PostgreSQL schema, and Telegram services untouched.
+  - Configured `BudgetTrackerMobile/android/app/build.gradle` (`applicationId 'com.padmapriyae.BudgetTrackerMobile.react'`) and `strings.xml` (`Family Budget Tracker (React)`) to output `BudgetTracker_react.apk` for side-by-side Android installation.
