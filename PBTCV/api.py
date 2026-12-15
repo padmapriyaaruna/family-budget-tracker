@@ -302,22 +302,15 @@ def get_admin_stats(current_user: dict = Depends(verify_jwt_token)):
             detail="Super admin access required"
         )
     
-    # Get total households
-    cursor = db.conn.cursor()
-    db._execute(cursor, 'SELECT COUNT(*) as count FROM households')
-    result = cursor.fetchone()
-    total_households = result['count'] if result else 0
-    
-    # Get total users (excluding superadmin)
-    db._execute(cursor, 'SELECT COUNT(*) as count FROM users WHERE role != %s', ('superadmin',))
-    result = cursor.fetchone()
-    total_users = result['count'] if result else 0
-    
+    stats = db.get_system_statistics()
     return {
         "status": "success",
         "data": {
-            "total_households": total_households,
-            "total_users": total_users
+            "total_households": stats.get("total_households", 0),
+            "active_households": stats.get("active_households", 0),
+            "total_users": stats.get("total_users", 0),
+            "total_admins": stats.get("total_admins", 0),
+            "total_members": stats.get("total_members", 0),
         }
     }
 
@@ -419,6 +412,8 @@ def get_all_households(current_user: dict = Depends(verify_jwt_token)):
                 "name": str(row['name']),
                 "member_count": int(row.get('member_count', 0)),
                 "admin_name": str(row.get('admin_name', 'No Admin')),
+                "admin_email": str(row.get('admin_email', '')),
+                "created_at": str(row.get('created_at', ''))[:10],
                 "is_active": bool(row.get('is_active', True))
             })
         
@@ -731,6 +726,102 @@ def create_family_admin(
         "data": {
             "invite_token": invite_token,
             "message": f"Family '{request.household_name}' created. Share this token with {request.admin_name}."
+        }
+    }
+
+
+class SuperAdminAddMemberRequest(BaseModel):
+    full_name: str
+    email: str
+    relationship: str = "Other"
+
+
+class SuperAdminImpersonateRequest(BaseModel):
+    password: str
+    user_id: int
+
+
+@app.post("/api/admin/households/{household_id}/members")
+def superadmin_add_member(
+    household_id: int,
+    request: SuperAdminAddMemberRequest,
+    current_user: dict = Depends(verify_jwt_token)
+):
+    """Add a member to any household (Super Admin only)."""
+    if current_user.get("role") != "superadmin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin access required")
+    success, member_id, token_or_msg = db.add_member_to_family_super_admin(
+        household_id, request.email.strip(), request.full_name.strip(), request.relationship.strip()
+    )
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(token_or_msg))
+    return {
+        "status": "success",
+        "message": f"Member '{request.full_name}' added.",
+        "data": {"member_id": member_id, "invite_token": token_or_msg}
+    }
+
+
+@app.post("/api/admin/households/{household_id}/members/{member_id}/demote")
+def superadmin_demote_member(
+    household_id: int,
+    member_id: int,
+    current_user: dict = Depends(verify_jwt_token)
+):
+    """Demote a household admin to member (Super Admin only)."""
+    if current_user.get("role") != "superadmin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin access required")
+    success, msg = db.demote_admin_to_member(member_id, household_id)
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg or "Failed to demote admin")
+    return {"status": "success", "message": msg}
+
+
+@app.post("/api/admin/users/{user_id}/reset-password")
+def superadmin_reset_user_password(
+    user_id: int,
+    current_user: dict = Depends(verify_jwt_token)
+):
+    """Reset a user's password and generate a new invite token (Super Admin only)."""
+    if current_user.get("role") != "superadmin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin access required")
+    success, new_token, message = db.reset_user_password(user_id)
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message or "Failed to reset password")
+    return {
+        "status": "success",
+        "message": message,
+        "data": {"invite_token": new_token}
+    }
+
+
+@app.post("/api/admin/impersonate")
+def superadmin_impersonate_member(
+    request: SuperAdminImpersonateRequest,
+    current_user: dict = Depends(verify_jwt_token)
+):
+    """Verify Super Admin password and issue a JWT for a household member."""
+    if current_user.get("role") != "superadmin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin access required")
+    ok, sa_user = db.authenticate_user(current_user.get("email") or "superadmin", request.password)
+    if not ok or not sa_user or sa_user.get("role") != "superadmin":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Super Admin password")
+    target = db.get_user_by_id(request.user_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    token = create_jwt_token(target["id"], target["email"], target["role"])
+    return {
+        "status": "success",
+        "data": {
+            "token": token,
+            "user": {
+                "id": target["id"],
+                "email": target["email"],
+                "full_name": target["full_name"],
+                "role": target["role"],
+                "household_id": target.get("household_id"),
+                "relationship": target.get("relationship"),
+            }
         }
     }
 

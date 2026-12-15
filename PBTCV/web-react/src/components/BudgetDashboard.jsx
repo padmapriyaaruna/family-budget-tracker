@@ -4,6 +4,7 @@ import {
   LogOut, Sparkles, Plus, Trash2, Edit3, Copy, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight
 } from 'lucide-react';
 import ColumnFilterHeader from './ColumnFilterHeader';
+import SuperAdminPanel from './SuperAdminPanel';
 import {
   api, fmtINR, MONTH_NAMES, DEFAULT_SUBCATEGORIES, PAYMENT_MODES
 } from '../api/client';
@@ -31,7 +32,7 @@ function getTabFromHash(isSuperAdmin) {
 const CUSTOM_SUBCAT = '➕ Add Custom Subcategory...';
 const CUSTOM_PD = '➕ Add Custom Payment Details...';
 
-export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
+export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitchUser }) {
   const isSuperAdmin = user?.role === 'superadmin';
   const isAdmin = user?.role === 'admin';
 
@@ -554,6 +555,26 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
               <span>SplitEx</span>
             </button>
 
+            {localStorage.getItem('sa_backup_token') && (
+              <button
+                onClick={() => {
+                  const bakTok = localStorage.getItem('sa_backup_token');
+                  const bakUsr = localStorage.getItem('sa_backup_user');
+                  if (bakTok && bakUsr && onSwitchUser) {
+                    localStorage.setItem('bt_token', bakTok);
+                    localStorage.setItem('bt_user', bakUsr);
+                    localStorage.removeItem('sa_backup_token');
+                    localStorage.removeItem('sa_backup_user');
+                    onSwitchUser(JSON.parse(bakUsr));
+                    window.location.hash = '#/superadmin/overview';
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100 text-amber-900 hover:bg-amber-200 text-xs font-semibold transition"
+              >
+                <span>↩️ Return to Super Admin</span>
+              </button>
+            )}
+
             <button
               onClick={onLogout}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold transition"
@@ -620,38 +641,17 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx }) {
 
         {/* SUPERADMIN TAB */}
         {isSuperAdmin && (
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <Shield className="w-5 h-5 text-emerald-600" />
-                <span>SuperAdmin — Households ({saHouseholds.length})</span>
-              </h2>
-              <button onClick={loadAll} className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
-                <RefreshCw className="w-3.5 h-3.5" /> Refresh
-              </button>
-            </div>
-            <div className="space-y-3">
-              {(Array.isArray(saHouseholds) ? saHouseholds : []).map((h) => (
-                <div key={h.id} className="p-4 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <p className="font-bold text-slate-900">{h.name}</p>
-                    <p className="text-xs text-slate-500">ID #{h.id} • Members: {h.member_count ?? '—'}</p>
-                  </div>
-                  <button
-                    onClick={async () => {
-                      if (!window.confirm(`Delete household "${h.name}"?`)) return;
-                      await api.delete(`/api/admin/households/${h.id}`);
-                      notify('Household deleted');
-                      loadAll();
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100"
-                  >
-                    Delete
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+          <SuperAdminPanel
+            notify={notify}
+            onImpersonate={(newToken, memberUser) => {
+              localStorage.setItem('sa_backup_token', localStorage.getItem('bt_token') || '');
+              localStorage.setItem('sa_backup_user', localStorage.getItem('bt_user') || JSON.stringify(user));
+              localStorage.setItem('bt_token', newToken);
+              localStorage.setItem('bt_user', JSON.stringify(memberUser));
+              if (onSwitchUser) onSwitchUser(memberUser);
+              window.location.hash = '#/expenses';
+            }}
+          />
         )}
 
         {/* TAB 1: INCOME */}

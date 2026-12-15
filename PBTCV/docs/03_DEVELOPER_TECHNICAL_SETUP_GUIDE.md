@@ -178,3 +178,9 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `BudgetTrackerMobile/android/app/build.gradle`: `applicationId 'com.padmapriyae.BudgetTrackerMobile.react'` and release `outputFileName = "BudgetTracker_react.apk"`.
   - `BudgetTrackerMobile/android/app/src/main/res/values/strings.xml`: `app_name` set to `Family Budget Tracker (React)`.
   - Build command: `Set-Location BudgetTrackerMobile\android; .\gradlew.bat assembleRelease` -> outputs `BudgetTrackerMobile/android/app/build/outputs/apk/release/BudgetTracker_react.apk`.
+- **SuperAdmin React Dashboard (`SuperAdminPanel.jsx`) & API Endpoints (`api.py`):**
+  - `GET /api/admin/stats` (returns `total_households`, `active_households`, `total_users`, `total_admins`, `total_members`) and `GET /api/admin/households` (includes `admin_email`, `created_at`).
+  - `POST /api/admin/households/{household_id}/members` (add member as SuperAdmin, returns `invite_token`).
+  - `POST /api/admin/households/{household_id}/members/{member_id}/demote` (demote household admin to member).
+  - `POST /api/admin/users/{user_id}/reset-password` (reset password and return new `invite_token`).
+  - `POST /api/admin/impersonate` (verify SuperAdmin password and issue JWT for member impersonation with `↩️ Return to Super Admin` restore).

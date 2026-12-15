@@ -41,6 +41,8 @@ export default function App() {
   const handleBtLogout = () => {
     localStorage.removeItem('bt_token');
     localStorage.removeItem('bt_user');
+    localStorage.removeItem('sa_backup_token');
+    localStorage.removeItem('sa_backup_user');
     setBtUser(null);
   };
 
@@ -57,6 +59,7 @@ export default function App() {
       user={btUser}
       onLogout={handleBtLogout}
       onOpenSplitEx={openSplitEx}
+      onSwitchUser={setBtUser}
     />
   );
 }
