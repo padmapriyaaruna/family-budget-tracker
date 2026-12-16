@@ -343,8 +343,8 @@ export default function SuperAdminPanel({ notify, onImpersonate }) {
             <button
               key={t.id}
               onClick={() => setSaTab(t.id)}
-              className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-bold transition ${
-                active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
+              className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-bold btn-3d ${
+                active ? 'btn-3d-indigo text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white'
               }`}
             >
               <Icon className="w-4 h-4" />

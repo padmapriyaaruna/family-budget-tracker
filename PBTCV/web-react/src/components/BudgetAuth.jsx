@@ -99,36 +99,36 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
   };
 
   return (
-    <div className="min-h-screen bg-[#eef2f8] flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-4">
-        {/* Frosted Top Pill Bar */}
+    <div className="min-h-screen futuristic-canvas cyber-grid flex flex-col items-center justify-center p-4 relative overflow-hidden">
+      <div className="w-full max-w-md space-y-4 relative z-10 tab-stage-enter">
+        {/* Futuristic Top Pill Bar */}
         <div className="flex items-center justify-between px-1">
-          <div className="inline-flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+          <div className="inline-flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl btn-3d-indigo flex items-center justify-center">
               <Wallet className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-lg font-extrabold text-slate-900 leading-tight">FamiFi</h1>
-              <p className="text-[11px] font-medium text-slate-500">Family Budget & SplitEx</p>
+              <h1 className="text-lg font-extrabold text-white tracking-tight leading-tight">FamiFi</h1>
+              <p className="text-[11px] font-medium text-cyan-300/80">Quantum Family Finance & SplitEx</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#dbe4f0] text-xs font-semibold text-slate-600 shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/80 border border-cyan-500/30 text-xs font-semibold text-cyan-200 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             Secure Portal
           </span>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-sm p-6 border border-[#dbe4f0]">
+        <div className="card-3d rounded-2xl p-6">
           <div className="flex items-center justify-between mb-4">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
               ● Portal Access
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-bold">
-              JWT Protected
+            <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[11px] font-bold">
+              JWT Encrypted
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl mb-5 border border-slate-200/70">
+          <div className="grid grid-cols-3 gap-1.5 bg-slate-950/70 p-1.5 rounded-xl mb-5 border border-slate-800">
             {[
               { id: 'login', label: 'Sign In' },
               { id: 'invite', label: 'Set Password' },
@@ -143,7 +143,7 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   setNotice('');
                 }}
                 className={`py-2 text-xs font-bold rounded-lg transition ${
-                  tab === t.id ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  tab === t.id ? 'btn-3d btn-3d-indigo text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {t.label}
@@ -152,25 +152,25 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
           </div>
 
           {sessionNotice && !error && (
-            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+            <div className="mb-4 p-3 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-200 text-xs font-semibold">
               {sessionNotice}
             </div>
           )}
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
+            <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-200 text-sm font-medium">
               {error}
             </div>
           )}
           {notice && (
-            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">
+            <div className="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-sm font-medium">
               {notice}
             </div>
           )}
 
           {tab === 'login' && (
-            <form onSubmit={handleLogin} className="space-y-4">
+            <form key="login" onSubmit={handleLogin} className="space-y-4 tab-stage-enter">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
                   Email or Username
                 </label>
                 <input
@@ -179,11 +179,11 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com or superadmin"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl input-3d"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
                   Password
                 </label>
                 <div className="relative">
@@ -193,12 +193,12 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-slate-900 pr-10"
+                    className="w-full px-3.5 py-2.5 rounded-xl input-3d pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPwd(!showPwd)}
-                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                    className="absolute right-3 top-2.5 text-slate-400 hover:text-cyan-300"
                   >
                     {showPwd ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
@@ -207,17 +207,17 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm transition disabled:opacity-60"
+                className="w-full py-3 rounded-xl btn-3d btn-3d-indigo font-bold disabled:opacity-60"
               >
-                {loading ? 'Signing in...' : 'Sign In →'}
+                {loading ? 'Authenticating...' : 'Enter Workspace →'}
               </button>
             </form>
           )}
 
           {tab === 'invite' && (
-            <form onSubmit={handleAcceptInvite} className="space-y-4">
+            <form key="invite" onSubmit={handleAcceptInvite} className="space-y-4 tab-stage-enter">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
                   Invite Token
                 </label>
                 <input
@@ -226,11 +226,11 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   value={inviteToken}
                   onChange={(e) => setInviteToken(e.target.value)}
                   placeholder="Paste invite token"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl input-3d"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
                   New Password
                 </label>
                 <input
@@ -238,11 +238,11 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   required
                   value={newPwd}
                   onChange={(e) => setNewPwd(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl input-3d"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
                   Confirm Password
                 </label>
                 <input
@@ -250,24 +250,24 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   required
                   value={confirmPwd}
                   onChange={(e) => setConfirmPwd(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl input-3d"
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-md transition disabled:opacity-60 flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl btn-3d btn-3d-emerald font-bold disabled:opacity-60 flex items-center justify-center gap-2"
               >
                 <KeyRound className="w-4 h-4" />
-                <span>{loading ? 'Setting Password...' : 'Set Password & Activate'}</span>
+                <span>{loading ? 'Activating...' : 'Set Password & Activate'}</span>
               </button>
             </form>
           )}
 
           {tab === 'create' && (
-            <form onSubmit={handleCreateFamily} className="space-y-3.5">
+            <form key="create" onSubmit={handleCreateFamily} className="space-y-3.5 tab-stage-enter">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
                   Family Name
                 </label>
                 <input
@@ -276,11 +276,11 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   value={familyName}
                   onChange={(e) => setFamilyName(e.target.value)}
                   placeholder="e.g., Kumar Family"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none"
+                  className="w-full px-3.5 py-2 rounded-xl input-3d"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
                   Admin Full Name
                 </label>
                 <input
@@ -289,11 +289,11 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   value={adminName}
                   onChange={(e) => setAdminName(e.target.value)}
                   placeholder="e.g., Arun Kumar"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none"
+                  className="w-full px-3.5 py-2 rounded-xl input-3d"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
                   Admin Email
                 </label>
                 <input
@@ -302,21 +302,21 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
                   value={adminEmail}
                   onChange={(e) => setAdminEmail(e.target.value)}
                   placeholder="arun@example.com"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none"
+                  className="w-full px-3.5 py-2 rounded-xl input-3d"
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm transition disabled:opacity-60 flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl btn-3d btn-3d-indigo font-bold disabled:opacity-60 flex items-center justify-center gap-2"
               >
                 <Users className="w-4 h-4" />
                 <span>{loading ? 'Creating...' : 'Create Family'}</span>
               </button>
               {createdToken && (
-                <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs">
-                  <p className="font-semibold text-slate-700 mb-1">Your Invite Token (use in Set Password tab):</p>
-                  <code className="block break-all bg-white p-2 rounded border border-slate-200 text-indigo-700 font-mono">
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-700 text-xs">
+                  <p className="font-semibold text-slate-300 mb-1">Your Invite Token (use in Set Password tab):</p>
+                  <code className="block break-all bg-slate-900 p-2 rounded border border-slate-700 text-cyan-300 font-mono">
                     {createdToken}
                   </code>
                 </div>
@@ -325,20 +325,20 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
           )}
         </div>
 
-        {/* Sleek SplitEx Card */}
-        <div className="bg-white rounded-2xl p-4 border border-[#dbe4f0] shadow-sm flex items-center justify-between gap-3">
+        {/* Sleek 3D SplitEx Portal Card */}
+        <div className="card-3d card-3d-hover rounded-2xl p-4 flex items-center justify-between gap-3">
           <div>
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
               ● Group Expense Splitting
             </p>
-            <p className="text-xs text-slate-600 mt-0.5">
+            <p className="text-xs text-slate-300 mt-0.5">
               Track trips & settle shared bills cleanly with SplitEx.
             </p>
           </div>
           <button
             type="button"
             onClick={onOpenSplitEx}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 shadow-sm transition"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl btn-3d btn-3d-emerald text-xs font-bold shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>SplitEx</span>

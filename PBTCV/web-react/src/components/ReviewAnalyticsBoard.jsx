@@ -292,7 +292,11 @@ export default function ReviewAnalyticsBoard({
                       />
                     ))}
                   </Pie>
-                  <Tooltip formatter={(val) => fmtINR(val)} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: 12, color: '#f8fafc' }}
+                    itemStyle={{ color: '#e2e8f0' }}
+                    formatter={(val) => fmtINR(val)}
+                  />
                   <Legend />
                 </PieChart>
               </ResponsiveContainer>
@@ -310,10 +314,13 @@ export default function ReviewAnalyticsBoard({
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={allocVsSpentData} margin={{ top: 10, right: 10, left: 0, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="category" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip formatter={(val) => fmtINR(val)} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                  <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: 12, color: '#f8fafc' }}
+                    formatter={(val) => fmtINR(val)}
+                  />
                   <Legend />
                   <Bar
                     dataKey="Allocated"
@@ -371,10 +378,13 @@ export default function ReviewAnalyticsBoard({
                       <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip formatter={(val) => fmtINR(val)} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                  <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: 12, color: '#f8fafc' }}
+                    formatter={(val) => fmtINR(val)}
+                  />
                   <Area
                     type="monotone"
                     dataKey={trendMode === 'daily' ? 'Daily' : 'Cumulative'}

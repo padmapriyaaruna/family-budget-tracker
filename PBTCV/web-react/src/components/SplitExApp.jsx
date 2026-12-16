@@ -952,18 +952,18 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '' }) {
     : '';
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen futuristic-canvas cyber-grid text-slate-100">
       {/* Top Navbar */}
-      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur border-b border-slate-800">
+      <header className="sticky top-0 z-30 bg-slate-950/75 backdrop-blur-xl border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               onClick={onBackToBudget}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl btn-3d btn-3d-slate text-xs font-semibold text-slate-200"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Budget Tracker
             </button>
-            <h1 className="text-lg font-bold text-white tracking-tight">SplitEx</h1>
+            <h1 className="text-lg font-extrabold text-white tracking-tight">SplitEx</h1>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -972,13 +972,13 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '' }) {
             </span>
             <button
               onClick={() => setShowCreateGroup(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl btn-3d btn-3d-indigo text-xs font-bold"
             >
               <Plus className="w-3.5 h-3.5" /> New Group
             </button>
             <button
               onClick={handleLogout}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+              className="p-2 rounded-xl btn-3d btn-3d-rose"
               title="Sign Out"
             >
               <LogOut className="w-4 h-4" />
@@ -1102,13 +1102,13 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '' }) {
               </div>
             </div>
 
-            {/* Sub-navigation Tabs */}
-            <div className="flex gap-2 bg-slate-900/70 p-1.5 rounded-2xl border border-slate-800 w-fit">
+            {/* 3D Sub-navigation Tabs */}
+            <div className="flex gap-2 card-3d p-1.5 rounded-2xl w-fit">
               <button
                 onClick={() => setActiveTab('who_owes')}
-                className={`px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition ${
+                className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 btn-3d ${
                   activeTab === 'who_owes'
-                    ? 'bg-indigo-600 text-white'
+                    ? 'btn-3d-indigo text-white'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -1116,9 +1116,9 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '' }) {
               </button>
               <button
                 onClick={() => setActiveTab('expenses')}
-                className={`px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition ${
+                className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 btn-3d ${
                   activeTab === 'expenses'
-                    ? 'bg-indigo-600 text-white'
+                    ? 'btn-3d-indigo text-white'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >

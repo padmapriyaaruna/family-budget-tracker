@@ -89,10 +89,10 @@ export default function ColumnFilterHeader({
           type="button"
           onClick={() => setOpen((o) => !o)}
           title={`Filter ${label}`}
-          className={`p-1 rounded hover:bg-slate-200 transition ${
+          className={`p-1 rounded hover:bg-slate-700/60 transition ${
             isFiltered || sortDir
-              ? 'text-emerald-700 bg-emerald-100'
-              : 'text-slate-400 hover:text-slate-700'
+              ? 'text-cyan-300 bg-cyan-500/20'
+              : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           <Filter className="w-3.5 h-3.5" />
@@ -101,7 +101,7 @@ export default function ColumnFilterHeader({
 
       {open && (
         <div
-          className={`absolute top-full mt-1 z-40 w-60 bg-white border border-slate-200 rounded-xl shadow-xl p-3 text-left text-xs font-normal text-slate-800 normal-case ${
+          className={`absolute top-full mt-1 z-40 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-3 text-left text-xs font-normal text-slate-100 normal-case ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
         >
