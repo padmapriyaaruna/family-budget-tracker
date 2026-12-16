@@ -22,13 +22,15 @@ import {
   UserPlus,
   CheckCircle2,
   XCircle,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { splitexApi, fmtINR } from '../api/client';
 
 const getErr = (err, fallback = 'Something went wrong') =>
   err?.response?.data?.detail || err?.response?.data?.message || err?.message || fallback;
 
-export default function SplitExApp({ onBackToBudget, sessionNotice = '' }) {
+export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme = 'dark', toggleTheme }) {
   const [inviteToken, setInviteToken] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('splitex_invite') || '';
@@ -976,6 +978,16 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '' }) {
             >
               <Plus className="w-3.5 h-3.5" /> New Group
             </button>
+            {toggleTheme && (
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+                className="p-2 rounded-xl btn-3d btn-3d-slate"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-indigo-400" />}
+              </button>
+            )}
             <button
               onClick={handleLogout}
               className="p-2 rounded-xl btn-3d btn-3d-rose"

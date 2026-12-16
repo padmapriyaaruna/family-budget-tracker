@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Wallet, KeyRound, Users, Sparkles, ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { Wallet, KeyRound, Users, Sparkles, ArrowRight, Eye, EyeOff, Sun, Moon } from 'lucide-react';
 import { api } from '../api/client';
 
-export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' }) {
+export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '', theme = 'dark', toggleTheme }) {
   useEffect(() => {
     if (window.location.hash !== '#/login') {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/login`);
@@ -99,7 +99,7 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
   };
 
   return (
-    <div className="min-h-screen futuristic-canvas cyber-grid flex flex-col items-center justify-center p-4 relative overflow-hidden">
+    <div className="min-h-screen futuristic-canvas cyber-grid futuristic-shell flex flex-col items-center justify-center p-4 relative overflow-hidden">
       <div className="w-full max-w-md space-y-4 relative z-10 tab-stage-enter">
         {/* Futuristic Top Pill Bar */}
         <div className="flex items-center justify-between px-1">
@@ -108,14 +108,26 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '' 
               <Wallet className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-lg font-extrabold text-white tracking-tight leading-tight">FamiFi</h1>
-              <p className="text-[11px] font-medium text-cyan-300/80">Quantum Family Finance & SplitEx</p>
+              <h1 className="text-lg font-extrabold text-slate-900 tracking-tight leading-tight">FamiFi</h1>
+              <p className="text-[11px] font-medium text-indigo-500">Quantum Family Finance & SplitEx</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/80 border border-cyan-500/30 text-xs font-semibold text-cyan-200 shadow-lg">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            Secure Portal
-          </span>
+          <div className="flex items-center gap-2">
+            {toggleTheme && (
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+                className="p-2 rounded-xl btn-3d btn-3d-slate"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-indigo-600" />}
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full card-3d text-xs font-semibold text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              Secure Portal
+            </span>
+          </div>
         </div>
 
         <div className="card-3d rounded-2xl p-6">

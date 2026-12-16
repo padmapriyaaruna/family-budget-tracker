@@ -2,9 +2,44 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Default Dark Mode Tokens */
+:root,
+[data-theme="dark"] {
+  --canvas-bg: #050816;
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --card-bg: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(15, 23, 42, 0.68));
+  --card-border: rgba(148, 163, 184, 0.22);
+  --soft-bg: rgba(15, 23, 42, 0.65);
+  --input-bg: rgba(2, 6, 23, 0.78);
+  --input-text: #f8fafc;
+  --input-border: rgba(148, 163, 184, 0.3);
+  --header-bg: rgba(2, 6, 23, 0.82);
+  --grid-line: rgba(148, 163, 184, 0.06);
+  color-scheme: dark;
+}
+
+/* Light Mode Tokens */
+[data-theme="light"] {
+  --canvas-bg: #eef2f8;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --card-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.92));
+  --card-border: #cbd5e1;
+  --soft-bg: #f1f5f9;
+  --input-bg: #ffffff;
+  --input-text: #0f172a;
+  --input-border: #cbd5e1;
+  --header-bg: rgba(255, 255, 255, 0.92);
+  --grid-line: rgba(15, 23, 42, 0.04);
+  color-scheme: light;
+}
+
 @layer base {
   body {
-    @apply bg-[#eef2f8] text-slate-900 font-sans antialiased;
+    background-color: var(--canvas-bg);
+    color: var(--text-main);
+    @apply font-sans antialiased selection:bg-indigo-500/30;
   }
 }
 
@@ -12,38 +47,227 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Cohesive 3D Dark-Glass Surface Adaptation inside Futuristic Shell */
-.futuristic-shell .bg-white {
-  background: linear-gradient(145deg, rgba(15, 23, 42, 0.84), rgba(15, 23, 42, 0.62)) !important;
+/* Adaptive Futuristic Canvas */
+[data-theme="dark"] .futuristic-canvas {
+  background:
+    radial-gradient(circle at 12% 15%, rgba(56, 189, 248, 0.14), transparent 38%),
+    radial-gradient(circle at 88% 12%, rgba(99, 102, 241, 0.18), transparent 42%),
+    radial-gradient(circle at 50% 90%, rgba(16, 185, 129, 0.12), transparent 45%),
+    linear-gradient(160deg, #050816 0%, #0b1120 55%, #070d1c 100%);
+  color: var(--text-main);
+}
+
+[data-theme="light"] .futuristic-canvas {
+  background:
+    radial-gradient(circle at 12% 15%, rgba(99, 102, 241, 0.10), transparent 40%),
+    radial-gradient(circle at 88% 15%, rgba(16, 185, 129, 0.09), transparent 42%),
+    linear-gradient(160deg, #eef2f8 0%, #e2e8f0 100%);
+  color: var(--text-main);
+}
+
+.cyber-grid {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+/* 3D Glass Bento Card */
+.card-3d {
+  background: var(--card-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border-color: rgba(148, 163, 184, 0.18) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 36px -14px rgba(2, 6, 23, 0.7);
+  border: 1px solid var(--card-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 14px 32px -12px rgba(15, 23, 42, 0.28);
+  transform-style: preserve-3d;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.26s ease;
 }
-.futuristic-shell .bg-slate-50,
-.futuristic-shell .bg-slate-100 {
-  background-color: rgba(15, 23, 42, 0.55) !important;
-  border-color: rgba(148, 163, 184, 0.16) !important;
+
+.card-3d-hover:hover {
+  transform: perspective(1000px) translateY(-4px) rotateX(1.5deg);
+  border-color: rgba(99, 102, 241, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 20px 42px -12px rgba(79, 70, 229, 0.25);
 }
-.futuristic-shell .border-slate-200,
-.futuristic-shell .border-slate-100 {
-  border-color: rgba(148, 163, 184, 0.16) !important;
+
+/* Tactile 3D Extruded Buttons */
+.btn-3d {
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.12s cubic-bezier(0.22, 1, 0.36, 1),
+              filter 0.2s ease;
+  transform: translateY(0);
 }
-.futuristic-shell .text-slate-900 { color: #f8fafc !important; }
-.futuristic-shell .text-slate-800 { color: #e2e8f0 !important; }
-.futuristic-shell .text-slate-700 { color: #cbd5e1 !important; }
-.futuristic-shell .text-slate-600 { color: #94a3b8 !important; }
-.futuristic-shell .text-slate-500 { color: #94a3b8 !important; }
+
+.btn-3d-indigo {
+  background: linear-gradient(180deg, #6366f1 0%, #4f46e5 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(165, 180, 252, 0.4);
+  box-shadow: 0 4px 0 #312e81, 0 10px 22px -6px rgba(79, 70, 229, 0.48);
+}
+.btn-3d-indigo:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+.btn-3d-indigo:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #312e81;
+}
+
+.btn-3d-emerald {
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(110, 231, 183, 0.4);
+  box-shadow: 0 4px 0 #064e3b, 0 10px 22px -6px rgba(16, 185, 129, 0.45);
+}
+.btn-3d-emerald:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+.btn-3d-emerald:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #064e3b;
+}
+
+.btn-3d-rose {
+  background: linear-gradient(180deg, #f43f5e 0%, #e11d48 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(253, 164, 175, 0.4);
+  box-shadow: 0 4px 0 #881337, 0 10px 20px -6px rgba(244, 63, 94, 0.4);
+}
+.btn-3d-rose:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #881337;
+}
+
+[data-theme="dark"] .btn-3d-slate {
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  color: #f1f5f9;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow: 0 3px 0 #0f172a;
+}
+[data-theme="light"] .btn-3d-slate {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 3px 0 #cbd5e1;
+}
+
+/* 3D Tab / Stage Entrance Transition */
+@keyframes stage3dIn {
+  0% {
+    opacity: 0;
+    transform: perspective(1200px) rotateX(5deg) translateY(12px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1200px) rotateX(0deg) translateY(0px) scale(1);
+  }
+}
+
+.tab-stage-enter {
+  animation: stage3dIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Adaptive Input */
+.input-3d {
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--input-text);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.input-3d::placeholder {
+  color: #64748b;
+}
+.input-3d:focus {
+  outline: none;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+}
+
+/* Adaptive Surfaces inside Futuristic Shell (Guaranteed Contrast in Both Dark & Light Modes) */
+.futuristic-shell header {
+  background: var(--header-bg) !important;
+  border-color: var(--card-border) !important;
+}
+
+[data-theme="dark"] .futuristic-shell .bg-white {
+  background: var(--card-bg) !important;
+  border-color: var(--card-border) !important;
+  color: #f1f5f9 !important;
+}
+[data-theme="dark"] .futuristic-shell .bg-slate-50,
+[data-theme="dark"] .futuristic-shell .bg-slate-100 {
+  background-color: rgba(15, 23, 42, 0.72) !important;
+  border-color: var(--card-border) !important;
+}
+[data-theme="dark"] .futuristic-shell .border-slate-200,
+[data-theme="dark"] .futuristic-shell .border-slate-100 {
+  border-color: rgba(148, 163, 184, 0.2) !important;
+}
+[data-theme="dark"] .futuristic-shell .text-slate-900 { color: #f8fafc !important; }
+[data-theme="dark"] .futuristic-shell .text-slate-800 { color: #e2e8f0 !important; }
+[data-theme="dark"] .futuristic-shell .text-slate-700 { color: #cbd5e1 !important; }
+[data-theme="dark"] .futuristic-shell .text-slate-600 { color: #94a3b8 !important; }
+[data-theme="dark"] .futuristic-shell .text-slate-500 { color: #94a3b8 !important; }
+
+/* Dark Mode Soft-Tinted Badges (fix dark text on pastel merging in dark mode) */
+[data-theme="dark"] .futuristic-shell .bg-emerald-50 { background-color: rgba(16, 185, 129, 0.16) !important; }
+[data-theme="dark"] .futuristic-shell .text-emerald-900,
+[data-theme="dark"] .futuristic-shell .text-emerald-800,
+[data-theme="dark"] .futuristic-shell .text-emerald-700 { color: #6ee7b7 !important; }
+
+[data-theme="dark"] .futuristic-shell .bg-indigo-50 { background-color: rgba(99, 102, 241, 0.18) !important; }
+[data-theme="dark"] .futuristic-shell .text-indigo-900,
+[data-theme="dark"] .futuristic-shell .text-indigo-800,
+[data-theme="dark"] .futuristic-shell .text-indigo-700 { color: #a5b4fc !important; }
+
+[data-theme="dark"] .futuristic-shell .bg-rose-50 { background-color: rgba(244, 63, 94, 0.18) !important; }
+[data-theme="dark"] .futuristic-shell .text-rose-900,
+[data-theme="dark"] .futuristic-shell .text-rose-700,
+[data-theme="dark"] .futuristic-shell .text-rose-600 { color: #fda4af !important; }
+
+[data-theme="dark"] .futuristic-shell .bg-amber-50 { background-color: rgba(245, 158, 11, 0.18) !important; }
+[data-theme="dark"] .futuristic-shell .text-amber-900,
+[data-theme="dark"] .futuristic-shell .text-amber-800 { color: #fcd34d !important; }
+
+/* Light Mode Contrast Overrides (ensure white/light text in 3D cards flips to dark on light cards) */
+[data-theme="light"] .futuristic-shell .card-3d,
+[data-theme="light"] .futuristic-shell .bg-white {
+  background: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+[data-theme="light"] .futuristic-shell .text-white:not(.btn-3d-indigo):not(.btn-3d-emerald):not(.btn-3d-rose) {
+  color: #0f172a !important;
+}
+[data-theme="light"] .futuristic-shell .btn-3d-indigo,
+[data-theme="light"] .futuristic-shell .btn-3d-indigo *,
+[data-theme="light"] .futuristic-shell .btn-3d-emerald,
+[data-theme="light"] .futuristic-shell .btn-3d-emerald *,
+[data-theme="light"] .futuristic-shell .btn-3d-rose,
+[data-theme="light"] .futuristic-shell .btn-3d-rose * {
+  color: #ffffff !important;
+}
+[data-theme="light"] .futuristic-shell .text-slate-300 { color: #334155 !important; }
+[data-theme="light"] .futuristic-shell .text-slate-400 { color: #475569 !important; }
+[data-theme="light"] .futuristic-shell .bg-slate-900\/80 {
+  background-color: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* Inputs & Selects across both themes */
 .futuristic-shell input:not([type="checkbox"]),
 .futuristic-shell select {
-  background-color: rgba(2, 6, 23, 0.72) !important;
-  color: #f8fafc !important;
-  border-color: rgba(148, 163, 184, 0.25) !important;
-}
-.futuristic-shell input::placeholder {
-  color: #64748b !important;
+  background-color: var(--input-bg) !important;
+  color: var(--input-text) !important;
+  border-color: var(--input-border) !important;
 }
 .futuristic-shell option {
-  background-color: #0f172a;
-  color: #f8fafc;
+  background-color: var(--canvas-bg);
+  color: var(--input-text);
 }

@@ -23,6 +23,23 @@ export default function App() {
     }
   });
   const [sessionNotice, setSessionNotice] = useState('');
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem('famifi_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+    return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('famifi_theme', next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -135,11 +152,11 @@ export default function App() {
   }, [btUser, mode]);
 
   if (mode === 'splitex') {
-    return <SplitExApp onBackToBudget={backToBudget} sessionNotice={sessionNotice} />;
+    return <SplitExApp onBackToBudget={backToBudget} sessionNotice={sessionNotice} theme={theme} toggleTheme={toggleTheme} />;
   }
 
   if (!btUser) {
-    return <BudgetAuth onLogin={handleBtLogin} onOpenSplitEx={openSplitEx} sessionNotice={sessionNotice} />;
+    return <BudgetAuth onLogin={handleBtLogin} onOpenSplitEx={openSplitEx} sessionNotice={sessionNotice} theme={theme} toggleTheme={toggleTheme} />;
   }
 
   return (
@@ -148,6 +165,8 @@ export default function App() {
       onLogout={() => handleBtLogout('')}
       onOpenSplitEx={openSplitEx}
       onSwitchUser={setBtUser}
+      theme={theme}
+      toggleTheme={toggleTheme}
     />
   );
 }

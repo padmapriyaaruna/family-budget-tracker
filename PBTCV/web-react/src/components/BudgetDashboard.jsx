@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Wallet, Target, Receipt, BarChart3, IndianRupee, Bot, Send,
-  LogOut, Sparkles, Plus, Trash2, Edit3, Copy, Check, KeyRound, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight
+  LogOut, Sparkles, Plus, Trash2, Edit3, Copy, Check, KeyRound, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight, Sun, Moon
 } from 'lucide-react';
 import ColumnFilterHeader from './ColumnFilterHeader';
 import SuperAdminPanel from './SuperAdminPanel';
@@ -34,7 +34,7 @@ function getTabFromHash(isSuperAdmin) {
 const CUSTOM_SUBCAT = '➕ Add Custom Subcategory...';
 const CUSTOM_PD = '➕ Add Custom Payment Details...';
 
-export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitchUser }) {
+export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitchUser, theme = 'dark', toggleTheme }) {
   const isSuperAdmin = user?.role === 'superadmin';
   const isAdmin = user?.role === 'admin';
 
@@ -636,6 +636,17 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
               </button>
             )}
 
+            {toggleTheme && (
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+                className="p-2 rounded-xl btn-3d btn-3d-slate"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-indigo-600" />}
+              </button>
+            )}
+
             <button
               onClick={onLogout}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl btn-3d btn-3d-rose text-xs font-bold"
@@ -690,7 +701,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                   key={t.id}
                   onClick={() => setActiveTab(t.id)}
                   className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-bold btn-3d ${
-                    active ? 'btn-3d-indigo text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    active ? 'btn-3d-indigo text-white' : 'text-slate-600 hover:bg-indigo-500/10 hover:text-indigo-500'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
