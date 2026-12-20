@@ -101,7 +101,7 @@ export default function ColumnFilterHeader({
 
       {open && (
         <div
-          className={`absolute top-full mt-1 z-40 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-3 text-left text-xs font-normal text-slate-100 normal-case ${
+          className={`absolute top-full mt-1 z-40 w-60 card-3d rounded-xl shadow-2xl p-3 text-left text-xs font-normal text-slate-100 normal-case ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
         >

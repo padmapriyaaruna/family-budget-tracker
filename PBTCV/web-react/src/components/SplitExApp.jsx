@@ -623,9 +623,9 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme =
   if (inviteToken && inviteData?.group?.is_readonly_link) {
     const { group, members = [], expenses = [], transfers = [] } = inviteData;
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8">
+      <div className="min-h-screen futuristic-canvas cyber-grid futuristic-shell p-4 md:p-8">
         <div className="max-w-5xl mx-auto space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 card-3d rounded-2xl p-5">
             <div>
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-medium mb-2">
                 <Eye className="w-3.5 h-3.5" /> Read-Only Group View
@@ -721,18 +721,30 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme =
   if (!user) {
     const isPersonalInvite = Boolean(inviteToken && !inviteExpired);
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950/40 to-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-slate-900/90 backdrop-blur border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl">
+      <div className="min-h-screen futuristic-canvas cyber-grid futuristic-shell flex items-center justify-center p-4">
+        <div className="w-full max-w-md card-3d rounded-3xl p-6 md:p-8 tab-stage-enter">
           <div className="flex items-center justify-between mb-6">
             <button
               onClick={onBackToBudget}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition"
+              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-indigo-400 transition font-semibold"
             >
               <ArrowLeft className="w-4 h-4" /> Budget Tracker
             </button>
-            <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-semibold">
-              SplitEx
-            </span>
+            <div className="flex items-center gap-2">
+              {toggleTheme && (
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
+                  className="p-1.5 rounded-xl btn-3d btn-3d-slate"
+                >
+                  {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-indigo-600" />}
+                </button>
+              )}
+              <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-semibold">
+                SplitEx
+              </span>
+            </div>
           </div>
 
           <h1 className="text-2xl font-bold text-white mb-1">
@@ -751,12 +763,12 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme =
           )}
 
           {/* In personalized invite link: ONLY Sign In | New User (no Super Admin) */}
-          <div className="flex gap-1.5 bg-slate-800/80 p-1 rounded-xl mb-5">
+          <div className="flex gap-1.5 tab-track bg-slate-800/80 p-1 rounded-xl mb-5 border border-slate-700/60">
             <button
               type="button"
               onClick={() => setAuthTab('login')}
-              className={`flex-1 py-2 rounded-lg text-xs font-semibold transition ${
-                authTab === 'login' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
+              className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${
+                authTab === 'login' ? 'btn-3d btn-3d-indigo text-white' : 'text-slate-300 hover:bg-indigo-500/10'
               }`}
             >
               Sign In
@@ -764,10 +776,10 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme =
             <button
               type="button"
               onClick={() => setAuthTab('register')}
-              className={`flex-1 py-2 rounded-lg text-xs font-semibold transition ${
+              className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${
                 authTab === 'register'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'btn-3d btn-3d-indigo text-white'
+                  : 'text-slate-300 hover:bg-indigo-500/10'
               }`}
             >
               New User
@@ -777,10 +789,10 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme =
                 <button
                   type="button"
                   onClick={() => setAuthTab('forgot')}
-                  className={`flex-1 py-2 rounded-lg text-xs font-semibold transition ${
+                  className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${
                     authTab === 'forgot'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'btn-3d btn-3d-indigo text-white'
+                      : 'text-slate-300 hover:bg-indigo-500/10'
                   }`}
                 >
                   Reset
@@ -788,10 +800,10 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme =
                 <button
                   type="button"
                   onClick={() => setAuthTab('superadmin')}
-                  className={`flex-1 py-2 rounded-lg text-xs font-semibold transition ${
+                  className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${
                     authTab === 'superadmin'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'btn-3d btn-3d-indigo text-white'
+                      : 'text-slate-300 hover:bg-indigo-500/10'
                   }`}
                 >
                   Admin
@@ -954,7 +966,7 @@ export default function SplitExApp({ onBackToBudget, sessionNotice = '', theme =
     : '';
 
   return (
-    <div className="min-h-screen futuristic-canvas cyber-grid text-slate-100">
+    <div className="min-h-screen futuristic-canvas cyber-grid futuristic-shell text-slate-100">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 bg-slate-950/75 backdrop-blur-xl border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">

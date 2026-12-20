@@ -140,7 +140,7 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '',
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 bg-slate-950/70 p-1.5 rounded-xl mb-5 border border-slate-800">
+          <div className="grid grid-cols-3 gap-1.5 tab-track bg-slate-950/70 p-1.5 rounded-xl mb-5 border border-slate-800">
             {[
               { id: 'login', label: 'Sign In' },
               { id: 'invite', label: 'Set Password' },
@@ -155,7 +155,7 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '',
                   setNotice('');
                 }}
                 className={`py-2 text-xs font-bold rounded-lg transition ${
-                  tab === t.id ? 'btn-3d btn-3d-indigo text-white' : 'text-slate-400 hover:text-white'
+                  tab === t.id ? 'btn-3d btn-3d-indigo text-white' : 'text-slate-300 hover:bg-indigo-500/10'
                 }`}
               >
                 {t.label}
