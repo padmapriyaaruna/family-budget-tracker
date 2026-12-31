@@ -169,7 +169,7 @@ export default function BankBalanceTab({ userId, defaultYear, notify }) {
           <div>
             <h2 className="text-lg font-bold text-slate-900">Bank Balance</h2>
             <p className="text-xs text-slate-500">
-              Curr Yr Bal = (Cumulative Value + Add Adhoc Amt) - (Cumulative Debt + Adhoc Amt Sub)
+              Curr Yr Bal = (Cumulative Curr Yr Bal Value + Add Adhoc Amt) - (Cumulative Debt + Adhoc Amt Sub)
             </p>
           </div>
         </div>

@@ -3364,7 +3364,7 @@ class MultiUserDB:
                 prev_closing = 0.0
                 yr_data = None
                 for yr in sorted_years:
-                    net_flow = inc_map.get((bid, yr), 0.0) - alloc_map.get((bid, yr), 0.0)
+                    net_flow = inc_map.get((bid, yr), 0.0) + alloc_map.get((bid, yr), 0.0)
                     cum_val = prev_closing + net_flow
                     debt = adj_map.get((bid, yr, "DEBT"), 0.0)
                     adhoc_add = adj_map.get((bid, yr, "ADHOC_ADD"), 0.0)
