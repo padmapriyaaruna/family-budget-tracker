@@ -145,10 +145,17 @@ class MultiUserDB:
                         EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'expenses' AND column_name = 'spend_type') AS has_exp,
                         EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pending_expenses' AND column_name = 'spend_type') AS has_pe,
                         EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'monthly_settlements') AS has_ms,
-                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'telegram_link_tokens') AS has_tlt
+                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'telegram_link_tokens') AS has_tlt,
+                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'banks') AS has_banks,
+                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'bank_balance_adjustments') AS has_bba,
+                        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'income' AND column_name = 'bank_id') AS has_inc_bank,
+                        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'allocations' AND column_name = 'bank_id') AS has_alloc_bank
                 """)
                 row = cursor.fetchone()
-                if row and row['has_exp'] and row['has_pe'] and row['has_ms'] and row['has_tlt']:
+                if (
+                    row and row['has_exp'] and row['has_pe'] and row['has_ms'] and row['has_tlt']
+                    and row['has_banks'] and row['has_bba'] and row['has_inc_bank'] and row['has_alloc_bank']
+                ):
                     return
             except Exception:
                 self.conn.rollback()
@@ -289,7 +296,10 @@ class MultiUserDB:
         
         # Run migration to add Telegram integration tables/columns
         self._migrate_telegram_tables()
-        
+
+        # Run migration to create/seed banks & bank balance adjustments
+        self._init_bank_schema_and_seed()
+
         # Create super admin if it doesn't exist
         self._create_super_admin()
     
@@ -1126,13 +1136,13 @@ class MultiUserDB:
     
     # ==================== INCOME OPERATIONS (USER-SCOPED) ====================
     
-    def add_income(self, user_id, date, source, amount):
+    def add_income(self, user_id, date, source, amount, bank_id=None, bank_name=None):
         """Add a new income entry for a user"""
         try:
             cursor = self.conn.cursor()
             self._execute(cursor,
-                'INSERT INTO income (user_id, date, source, amount) VALUES (?, ?, ?, ?)',
-                (user_id, date, source, float(amount))
+                'INSERT INTO income (user_id, date, source, amount, bank_id, bank_name) VALUES (?, ?, ?, ?, ?, ?)',
+                (user_id, date, source, float(amount), bank_id, bank_name)
             )
             self.conn.commit()
             return True
@@ -1163,19 +1173,19 @@ class MultiUserDB:
     def get_income_with_ids(self, user_id):
         """Get all income entries with IDs for editing"""
         try:
-            query = 'SELECT id, date, source, amount FROM income WHERE user_id = ? ORDER BY date DESC'
+            query = 'SELECT id, date, source, amount, bank_id, bank_name FROM income WHERE user_id = ? ORDER BY date DESC'
             # Use engine for pandas queries if PostgreSQL
             conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
             if self.use_postgres and self.engine:
                 # For PostgreSQL, replace ? with parameter placeholder
-                query = 'SELECT id, date, source, amount FROM income WHERE user_id = %s ORDER BY date DESC'
+                query = 'SELECT id, date, source, amount, bank_id, bank_name FROM income WHERE user_id = %s ORDER BY date DESC'
             df = pd.read_sql_query(query, conn_to_use, params=(user_id,))
             return df
         except Exception as e:
             print(f"Error fetching income with IDs: {str(e)}")
             import traceback
             traceback.print_exc()
-            return pd.DataFrame(columns=["id", "date", "source", "amount"])
+            return pd.DataFrame(columns=["id", "date", "source", "amount", "bank_id", "bank_name"])
 
     
     def update_income(self, income_id, user_id, date, source, amount):
@@ -1223,14 +1233,14 @@ class MultiUserDB:
     
     # ==================== ALLOCATION OPERATIONS (USER-SCOPED) ====================
     
-    def add_allocation(self, user_id, category, allocated_amount, year, month):
+    def add_allocation(self, user_id, category, allocated_amount, year, month, bank_id=None, bank_name=None):
         """Add a new allocation for a category with period"""
         try:
             cursor = self.conn.cursor()
             balance = allocated_amount
             self._execute(cursor,
-                'INSERT INTO allocations (user_id, category, year, month, allocated_amount, spent_amount, balance) VALUES (?, ?, ?, ?, ?, 0, ?)',
-                (user_id, category, year, month, float(allocated_amount), float(balance))
+                'INSERT INTO allocations (user_id, category, year, month, allocated_amount, spent_amount, balance, bank_id, bank_name) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)',
+                (user_id, category, year, month, float(allocated_amount), float(balance), bank_id, bank_name)
             )
             self.conn.commit()
             return True
@@ -1251,7 +1261,9 @@ class MultiUserDB:
                         a.category as "Category", 
                         a.allocated_amount as "Allocated Amount", 
                         COALESCE(SUM(e.amount), 0) as "Spent Amount", 
-                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance" 
+                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance",
+                        a.bank_id,
+                        a.bank_name
                     FROM allocations a
                     LEFT JOIN expenses e
                         ON e.user_id = a.user_id
@@ -1259,7 +1271,7 @@ class MultiUserDB:
                         AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
                         AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
                     WHERE a.user_id = ? AND a.year = ? AND a.month = ?
-                    GROUP BY a.id, a.category, a.allocated_amount
+                    GROUP BY a.id, a.category, a.allocated_amount, a.bank_id, a.bank_name
                     ORDER BY a.category
                 '''
                 params = (user_id, year, month)
@@ -1270,7 +1282,9 @@ class MultiUserDB:
                         a.category as "Category", 
                         a.allocated_amount as "Allocated Amount", 
                         COALESCE(SUM(e.amount), 0) as "Spent Amount", 
-                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance" 
+                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance",
+                        a.bank_id,
+                        a.bank_name
                     FROM allocations a
                     LEFT JOIN expenses e
                         ON e.user_id = a.user_id
@@ -1278,7 +1292,7 @@ class MultiUserDB:
                         AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
                         AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
                     WHERE a.user_id = ?
-                    GROUP BY a.id, a.category, a.allocated_amount
+                    GROUP BY a.id, a.category, a.allocated_amount, a.bank_id, a.bank_name
                     ORDER BY a.category
                 '''
                 params = (user_id,)
@@ -2078,14 +2092,14 @@ class MultiUserDB:
     
     # ==================== INCOME MANAGEMENT (Mobile API Support) ====================
     
-    def add_income(self, user_id, date, source, amount):
+    def add_income(self, user_id, date, source, amount, bank_id=None, bank_name=None):
         """Add a new income entry"""
         try:
             cursor = self.conn.cursor()
             self._execute(cursor, '''
-                INSERT INTO income (user_id, date, source, amount)
-                VALUES (?, ?, ?, ?)
-            ''', (user_id, date, source, amount))
+                INSERT INTO income (user_id, date, source, amount, bank_id, bank_name)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ''', (user_id, date, source, amount, bank_id, bank_name))
             self.conn.commit()
             return True
         except Exception as e:
@@ -3086,3 +3100,300 @@ class MultiUserDB:
         except Exception as e:
             print(f"Error getting household balance sheet: {str(e)}")
             return []
+
+    # ==================== BANK MASTER & BANK BALANCE ====================
+
+    def _init_bank_schema_and_seed(self):
+        """Ensure banks, bank_balance_adjustments, and bank columns exist and seed Indian banks."""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            id_type = "SERIAL PRIMARY KEY" if self.use_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
+            num_type = "NUMERIC" if self.use_postgres else "REAL"
+
+            cursor.execute(f'''
+                CREATE TABLE IF NOT EXISTS banks (
+                    id {id_type},
+                    name TEXT NOT NULL,
+                    created_by_user_id INTEGER,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            try:
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_banks_name_lower ON banks (LOWER(name))")
+            except Exception:
+                if self.use_postgres:
+                    self.conn.rollback()
+
+            cursor.execute(f'''
+                CREATE TABLE IF NOT EXISTS bank_balance_adjustments (
+                    id {id_type},
+                    user_id INTEGER NOT NULL,
+                    year INTEGER NOT NULL,
+                    bank_id INTEGER NOT NULL,
+                    adjustment_type TEXT NOT NULL,
+                    amount {num_type} NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+
+            for tbl in ("income", "allocations"):
+                if self.use_postgres:
+                    cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS bank_id INTEGER")
+                    cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS bank_name TEXT")
+                else:
+                    cursor.execute(f"PRAGMA table_info({tbl})")
+                    cols = [c[1] for c in cursor.fetchall()]
+                    if "bank_id" not in cols:
+                        cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN bank_id INTEGER")
+                    if "bank_name" not in cols:
+                        cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN bank_name TEXT")
+
+            major_indian_banks = [
+                "SBI", "HDFC Bank", "ICICI Bank", "Axis Bank", "Kotak Mahindra Bank",
+                "Punjab National Bank", "Bank of Baroda", "Canara Bank", "Union Bank of India",
+                "Indian Bank", "IndusInd Bank", "IDFC FIRST Bank", "Yes Bank", "Federal Bank",
+                "City Union Bank", "Karur Vysya Bank", "South Indian Bank", "RBL Bank",
+                "Bandhan Bank", "Indian Overseas Bank", "UCO Bank", "Central Bank of India",
+                "Bank of India", "IDBI Bank", "Bank of Maharashtra", "Punjab & Sind Bank",
+                "Karnataka Bank", "Tamilnad Mercantile Bank",
+            ]
+            self._execute(cursor, "SELECT LOWER(name) AS lname FROM banks")
+            existing = {
+                (r["lname"] if isinstance(r, dict) else r[0])
+                for r in cursor.fetchall()
+                if (r["lname"] if isinstance(r, dict) else r[0])
+            }
+            for bname in major_indian_banks:
+                if bname.lower() not in existing:
+                    self._execute(cursor, "INSERT INTO banks (name) VALUES (?)", (bname,))
+                    existing.add(bname.lower())
+
+            self.conn.commit()
+        except Exception as e:
+            print(f"Error initializing bank schema: {str(e)}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+
+    def get_banks(self):
+        """Return all banks ordered alphabetically."""
+        try:
+            self._init_bank_schema_and_seed()
+            cursor = self.conn.cursor()
+            self._execute(cursor, "SELECT id, name FROM banks ORDER BY LOWER(name) ASC")
+            rows = cursor.fetchall()
+            return [
+                {
+                    "id": int(r["id"] if isinstance(r, dict) else r[0]),
+                    "name": str(r["name"] if isinstance(r, dict) else r[1]),
+                }
+                for r in rows
+            ]
+        except Exception as e:
+            print(f"Error fetching banks: {str(e)}")
+            return []
+
+    def get_or_create_bank(self, name, user_id=None):
+        """Find existing bank case-insensitively or create a new custom bank."""
+        clean = " ".join(str(name or "").split()).strip()
+        if not clean:
+            return None
+        try:
+            self._init_bank_schema_and_seed()
+            cursor = self.conn.cursor()
+            self._execute(cursor, "SELECT id, name FROM banks WHERE LOWER(name) = LOWER(?)", (clean,))
+            row = cursor.fetchone()
+            if row:
+                return {
+                    "id": int(row["id"] if isinstance(row, dict) else row[0]),
+                    "name": str(row["name"] if isinstance(row, dict) else row[1]),
+                }
+            if self.use_postgres:
+                self._execute(
+                    cursor,
+                    "INSERT INTO banks (name, created_by_user_id) VALUES (?, ?) RETURNING id, name",
+                    (clean, user_id),
+                )
+                created = cursor.fetchone()
+                self.conn.commit()
+                return {
+                    "id": int(created["id"] if isinstance(created, dict) else created[0]),
+                    "name": str(created["name"] if isinstance(created, dict) else created[1]),
+                }
+            self._execute(
+                cursor,
+                "INSERT INTO banks (name, created_by_user_id) VALUES (?, ?)",
+                (clean, user_id),
+            )
+            self.conn.commit()
+            return {"id": int(cursor.lastrowid), "name": clean}
+        except Exception as e:
+            print(f"Error in get_or_create_bank: {str(e)}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            return None
+
+    def add_bank_adjustment(self, user_id, year, bank_id, adjustment_type, amount, reason):
+        """Record a bank balance adjustment (DEBT, ADHOC_ADD, ADHOC_SUB) with a required reason."""
+        try:
+            self._init_bank_schema_and_seed()
+            cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                """INSERT INTO bank_balance_adjustments
+                   (user_id, year, bank_id, adjustment_type, amount, reason)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (int(user_id), int(year), int(bank_id), str(adjustment_type).upper(), float(amount), str(reason).strip()),
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error adding bank adjustment: {str(e)}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            return False
+
+    def get_bank_balance_summary(self, user_id, year):
+        """Compute year-wise bank balances with prior-year carry forward and adjustment audit log."""
+        try:
+            self._init_bank_schema_and_seed()
+            target_yr = int(year)
+            cursor = self.conn.cursor()
+
+            def _col(row, key, idx):
+                return row[key] if isinstance(row, dict) else row[idx]
+
+            banks_list = self.get_banks()
+            bank_by_id = {b["id"]: b["name"] for b in banks_list}
+            bank_by_lower = {b["name"].lower(): b["id"] for b in banks_list}
+
+            # Income per (bank_id, year)
+            inc_map = {}
+            years_seen = {target_yr}
+            self._execute(
+                cursor,
+                "SELECT date, amount, bank_id, bank_name FROM income WHERE user_id = ?",
+                (user_id,),
+            )
+            for r in cursor.fetchall():
+                dt = _col(r, "date", 0)
+                amt = float(_col(r, "amount", 1) or 0.0)
+                bid = _col(r, "bank_id", 2)
+                bname = _col(r, "bank_name", 3)
+                if not bid and bname:
+                    bid = bank_by_lower.get(str(bname).strip().lower())
+                if not bid or not dt or len(str(dt)) < 4:
+                    continue
+                try:
+                    yr = int(str(dt)[:4])
+                except ValueError:
+                    continue
+                years_seen.add(yr)
+                inc_map[(int(bid), yr)] = inc_map.get((int(bid), yr), 0.0) + amt
+
+            # Allocations per (bank_id, year)
+            alloc_map = {}
+            self._execute(
+                cursor,
+                "SELECT year, allocated_amount, bank_id, bank_name FROM allocations WHERE user_id = ?",
+                (user_id,),
+            )
+            for r in cursor.fetchall():
+                yr = _col(r, "year", 0)
+                amt = float(_col(r, "allocated_amount", 1) or 0.0)
+                bid = _col(r, "bank_id", 2)
+                bname = _col(r, "bank_name", 3)
+                if not bid and bname:
+                    bid = bank_by_lower.get(str(bname).strip().lower())
+                if not bid or yr is None:
+                    continue
+                yr = int(yr)
+                years_seen.add(yr)
+                alloc_map[(int(bid), yr)] = alloc_map.get((int(bid), yr), 0.0) + amt
+
+            # Adjustments per (bank_id, year, type) + log for target_yr
+            adj_map = {}
+            adj_logs = []
+            self._execute(
+                cursor,
+                """SELECT a.id, a.year, a.bank_id, b.name AS bank_name, a.adjustment_type, a.amount, a.reason, a.created_at
+                   FROM bank_balance_adjustments a
+                   JOIN banks b ON b.id = a.bank_id
+                   WHERE a.user_id = ?
+                   ORDER BY a.created_at DESC, a.id DESC""",
+                (user_id,),
+            )
+            for r in cursor.fetchall():
+                aid = int(_col(r, "id", 0))
+                yr = int(_col(r, "year", 1))
+                bid = int(_col(r, "bank_id", 2))
+                bname = str(_col(r, "bank_name", 3))
+                atype = str(_col(r, "adjustment_type", 4)).upper()
+                amt = float(_col(r, "amount", 5) or 0.0)
+                reason = str(_col(r, "reason", 6))
+                created_at = str(_col(r, "created_at", 7) or "")[:19]
+                years_seen.add(yr)
+                adj_map[(bid, yr, atype)] = adj_map.get((bid, yr, atype), 0.0) + amt
+                if yr == target_yr:
+                    adj_logs.append({
+                        "id": aid,
+                        "year": yr,
+                        "bank_id": bid,
+                        "bank_name": bname,
+                        "adjustment_type": atype,
+                        "amount": round(amt, 2),
+                        "reason": reason,
+                        "created_at": created_at,
+                    })
+
+            active_bank_ids = sorted(
+                {k[0] for k in inc_map} | {k[0] for k in alloc_map} | {k[0] for k in adj_map},
+                key=lambda bid: bank_by_id.get(bid, "").lower(),
+            )
+            sorted_years = sorted(y for y in years_seen if y <= target_yr)
+            rows = []
+
+            for bid in active_bank_ids:
+                prev_closing = 0.0
+                yr_data = None
+                for yr in sorted_years:
+                    net_flow = inc_map.get((bid, yr), 0.0) - alloc_map.get((bid, yr), 0.0)
+                    cum_val = prev_closing + net_flow
+                    debt = adj_map.get((bid, yr, "DEBT"), 0.0)
+                    adhoc_add = adj_map.get((bid, yr, "ADHOC_ADD"), 0.0)
+                    adhoc_sub = adj_map.get((bid, yr, "ADHOC_SUB"), 0.0)
+                    curr_bal = (cum_val + adhoc_add) - (debt + adhoc_sub)
+                    if yr == target_yr:
+                        yr_data = {
+                            "bank_id": bid,
+                            "bank_name": bank_by_id.get(bid, f"Bank #{bid}"),
+                            "bal_car_prev_yr": round(prev_closing, 2),
+                            "net_flow": round(net_flow, 2),
+                            "cumulative_value": round(cum_val, 2),
+                            "curr_yr_bal": round(curr_bal, 2),
+                            "debt": round(debt, 2),
+                            "add_adhoc_amt": round(adhoc_add, 2),
+                            "adhoc_amt_sub": round(adhoc_sub, 2),
+                        }
+                    prev_closing = curr_bal
+                if yr_data is not None:
+                    rows.append(yr_data)
+
+            return {
+                "year": target_yr,
+                "available_years": sorted(years_seen, reverse=True),
+                "rows": rows,
+                "adjustments": adj_logs,
+            }
+        except Exception as e:
+            print(f"Error computing bank balance summary: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return {"year": int(year), "available_years": [int(year)], "rows": [], "adjustments": []}

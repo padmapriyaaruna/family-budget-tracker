@@ -104,3 +104,7 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
   - Renamed the side-by-side Android app (`com.padmapriyae.BudgetTrackerMobile.react`, `BudgetTracker_react.apk`) to **FamiFi** (`strings.xml`, `app.json`, `LoginScreen.js`).
   - Added `src/theme.js` (emerald/teal/slate palette with high-contrast inputs/placeholders) and `src/screens/ReviewAnalyticsScreen.js` (KPI health cards, tap-to-filter category spending bars, Allocated vs. Spent comparison, Spend Type discipline, Payment Modes, and Top Subcategories).
   - Updated `DashboardScreen.js` (`Analytics & Review` navigation) and `ViewFamilyMembersScreen.js` (**Reset Password** + Invite Token visibility).
+- **Master Bank List & Bank Balance Tab (`multi_user_database.py`, `api.py`, `web-react/`):**
+  - Added pre-seeded `banks` master table (28 major Indian banks + custom bank creation deduplicated case-insensitively) and `bank_id`/`bank_name` columns on `income` and `allocations`.
+  - Added searchable/creatable **Deposit Bank** dropdown in Add Income and **Bank** dropdown in Add Allocation (`BankSelect.jsx`).
+  - Added **Bank Balance** tab (`#/bank-balance`, `BankBalanceTab.jsx`) immediately after `₹ Balance Sheet` with Year filter, 6-column summary table (`Bank`, `Bal Car Prev Yr`, `Curr Yr Bal`, `Debt`, `Add Adhoc Amt`, `Adhoc Amt Sub`), mandatory **Reason** popup modal on Debt/Ad-hoc edits, and a right-side **Adjustment Reasons** audit log panel.

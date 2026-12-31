@@ -148,3 +148,6 @@ Fields are validated and prompted in deterministic order:
 - **Chatbot Resilience & API DB Fix (`chatbot_engine.py`, `api.py`):**
   - Fixed `POST /api/chatbot` in `api.py` to pass `db_connection=db` (`MultiUserDB` instance) instead of `db.conn`.
   - Added `LLMClient.FALLBACK_MODELS` (`gemini-2.5-flash` -> `gemini-2.5-flash-lite` -> `gemini-2.0-flash` -> `gemini-2.0-flash-lite`) automatic fallback on `503 UNAVAILABLE` / `429 RESOURCE_EXHAUSTED`, plus deterministic SQL & formatting fallback (`_build_fallback_sql`, `_format_results_fallback`) in `ChatbotEngine._handle_data_query()` when all Gemini models are overloaded.
+- **Bank Master & Bank Balance Calculation (`multi_user_database.py`):**
+  - `banks` table (unique index on `LOWER(name)`) + `bank_balance_adjustments` table (`user_id`, `year`, `bank_id`, `adjustment_type` `DEBT`/`ADHOC_ADD`/`ADHOC_SUB`, `amount`, `reason`, `created_at`), auto-migrated in `_init_bank_schema_and_seed()`.
+  - `get_bank_balance_summary(user_id, year)` computes prior-year carry-forward (`Bal Car Prev Yr`), `Cumulative Value = Bal Car Prev Yr + (SUM(income.amount) - SUM(allocations.allocated_amount))`, and `Curr Yr Bal = (Cumulative Value + Add Adhoc Amt) - (Debt + Adhoc Amt Sub)` across all active banks.

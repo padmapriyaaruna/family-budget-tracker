@@ -94,6 +94,8 @@ class IncomeRequest(BaseModel):
     date: str  # YYYY-MM-DD
     source: str
     amount: float
+    bank_id: Optional[int] = None
+    bank_name: Optional[str] = None
 
 class AllocationRequest(BaseModel):
     user_id: int
@@ -101,6 +103,8 @@ class AllocationRequest(BaseModel):
     allocated_amount: float
     year: int
     month: int
+    bank_id: Optional[int] = None
+    bank_name: Optional[str] = None
 
 class ExpenseRequest(BaseModel):
     user_id: int
@@ -1143,11 +1147,21 @@ def add_income(request: IncomeRequest, current_user: dict = Depends(verify_jwt_t
     """
     Add new income entry
     """
+    resolved_bank_id = request.bank_id
+    resolved_bank_name = request.bank_name
+    if request.bank_name and request.bank_name.strip():
+        bank_obj = db.get_or_create_bank(request.bank_name, current_user.get("user_id"))
+        if bank_obj:
+            resolved_bank_id = bank_obj["id"]
+            resolved_bank_name = bank_obj["name"]
+
     success = db.add_income(
         request.user_id,
         request.date,
         request.source,
-        request.amount
+        request.amount,
+        bank_id=resolved_bank_id,
+        bank_name=resolved_bank_name,
     )
     
     if not success:
@@ -1389,12 +1403,22 @@ def add_allocation(request: AllocationRequest, current_user: dict = Depends(veri
     """
     Add new allocation
     """
+    resolved_bank_id = request.bank_id
+    resolved_bank_name = request.bank_name
+    if request.bank_name and request.bank_name.strip():
+        bank_obj = db.get_or_create_bank(request.bank_name, current_user.get("user_id"))
+        if bank_obj:
+            resolved_bank_id = bank_obj["id"]
+            resolved_bank_name = bank_obj["name"]
+
     success = db.add_allocation(
         request.user_id,
         request.category,
         request.allocated_amount,
         request.year,
-        request.month
+        request.month,
+        bank_id=resolved_bank_id,
+        bank_name=resolved_bank_name,
     )
     
     if not success:
@@ -2112,6 +2136,82 @@ def query_chatbot(request: ChatbotRequest, current_user: dict = Depends(verify_j
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chatbot error: {str(e)}")
+
+
+# ==================== Master Banks & Bank Balance Endpoints ====================
+
+class CreateBankRequest(BaseModel):
+    name: str
+
+
+class BankAdjustmentRequest(BaseModel):
+    user_id: int
+    year: int
+    bank_id: int
+    adjustment_type: str  # 'DEBT' | 'ADHOC_ADD' | 'ADHOC_SUB'
+    amount: float
+    reason: str
+
+
+@app.get("/api/banks")
+def list_banks(current_user: dict = Depends(verify_jwt_token)):
+    """Return master list of Indian & custom banks."""
+    return {"status": "success", "data": db.get_banks()}
+
+
+@app.post("/api/banks")
+def create_or_get_bank(request: CreateBankRequest, current_user: dict = Depends(verify_jwt_token)):
+    """Create a custom bank (deduplicated case-insensitively) or return existing."""
+    if not request.name or not request.name.strip():
+        raise HTTPException(status_code=400, detail="Bank name is required")
+    bank_obj = db.get_or_create_bank(request.name, current_user.get("user_id"))
+    if not bank_obj:
+        raise HTTPException(status_code=400, detail="Failed to save bank")
+    return {"status": "success", "data": bank_obj}
+
+
+@app.get("/api/bank-balance/{user_id}")
+def get_bank_balance(
+    user_id: int,
+    year: Optional[int] = None,
+    current_user: dict = Depends(verify_jwt_token),
+):
+    """Return year-wise bank balance summary and adjustment audit log."""
+    if int(current_user["user_id"]) != int(user_id):
+        raise HTTPException(status_code=403, detail="Not authorized to view another user's bank balance")
+    target_year = year or datetime.now().year
+    summary = db.get_bank_balance_summary(user_id, target_year)
+    return {"status": "success", "data": summary}
+
+
+@app.post("/api/bank-balance/adjustments")
+def add_bank_balance_adjustment(
+    request: BankAdjustmentRequest,
+    current_user: dict = Depends(verify_jwt_token),
+):
+    """Record a DEBT, ADHOC_ADD, or ADHOC_SUB adjustment with a required reason."""
+    if int(current_user["user_id"]) != int(request.user_id):
+        raise HTTPException(status_code=403, detail="Not authorized")
+    atype = request.adjustment_type.strip().upper()
+    if atype not in ("DEBT", "ADHOC_ADD", "ADHOC_SUB"):
+        raise HTTPException(status_code=400, detail="Invalid adjustment_type (must be DEBT, ADHOC_ADD, or ADHOC_SUB)")
+    if request.amount < 0:
+        raise HTTPException(status_code=400, detail="Amount must be >= 0")
+    if not request.reason or not request.reason.strip():
+        raise HTTPException(status_code=400, detail="Reason is required")
+
+    ok = db.add_bank_adjustment(
+        request.user_id,
+        request.year,
+        request.bank_id,
+        atype,
+        request.amount,
+        request.reason.strip(),
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail="Failed to save bank balance adjustment")
+    summary = db.get_bank_balance_summary(request.user_id, request.year)
+    return {"status": "success", "message": "Adjustment saved", "data": summary}
 
 
 # ==================== Optional React Web App Static Mount ====================

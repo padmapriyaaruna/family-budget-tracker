@@ -192,3 +192,8 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **FamiFi Mobile App (`BudgetTrackerMobile/`):**
   - App display name updated to **FamiFi** in `BudgetTrackerMobile/android/app/src/main/res/values/strings.xml` and `BudgetTrackerMobile/app.json`, while retaining `applicationId 'com.padmapriyae.BudgetTrackerMobile.react'` and `BudgetTracker_react.apk` for side-by-side Android installation.
   - Added `BudgetTrackerMobile/src/theme.js` and `BudgetTrackerMobile/src/screens/ReviewAnalyticsScreen.js` (registered in `BudgetTrackerMobile/App.js` and linked from `DashboardScreen.js`), plus `Reset Pwd` in `ViewFamilyMembersScreen.js`.
+- **Bank Tracking & Bank Balance Endpoints (`api.py` & `web-react/`):**
+  - `GET /api/banks` (returns master + custom banks) and `POST /api/banks` (`{ name }`, case-insensitive dedup).
+  - `POST /api/income` & `POST /api/allocations` accept optional `bank_id` and `bank_name` (auto-persisting new banks).
+  - `GET /api/bank-balance/{user_id}?year=YYYY` and `POST /api/bank-balance/adjustments` (`{ user_id, year, bank_id, adjustment_type, amount, reason }`).
+  - React components: `web-react/src/components/BankSelect.jsx` and `web-react/src/components/BankBalanceTab.jsx`.

@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Wallet, Target, Receipt, BarChart3, IndianRupee, Bot, Send,
+  Wallet, Target, Receipt, BarChart3, IndianRupee, Landmark, Bot, Send,
   LogOut, Sparkles, Plus, Trash2, Edit3, Copy, Check, KeyRound, RefreshCw, Users, Shield, X, ChevronDown, ChevronRight, Sun, Moon
 } from 'lucide-react';
 import ColumnFilterHeader from './ColumnFilterHeader';
 import SuperAdminPanel from './SuperAdminPanel';
 import ReviewAnalyticsBoard from './ReviewAnalyticsBoard';
+import BankSelect from './BankSelect';
+import BankBalanceTab from './BankBalanceTab';
 import {
   api, fmtINR, MONTH_NAMES, DEFAULT_SUBCATEGORIES, PAYMENT_MODES
 } from '../api/client';
@@ -16,6 +18,7 @@ const TAB_SLUG_MAP = {
   expenses: 'expenses',
   review: 'review',
   balance_sheet: 'balance-sheet',
+  bank_balance: 'bank-balance',
   members: 'manage-members',
   superadmin: 'superadmin',
 };
@@ -84,9 +87,12 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
   const [incDate, setIncDate] = useState(now.toISOString().slice(0, 10));
   const [incSource, setIncSource] = useState('');
   const [incAmount, setIncAmount] = useState('');
+  const [incBank, setIncBank] = useState(null);
 
   const [allocCat, setAllocCat] = useState('');
   const [allocAmt, setAllocAmt] = useState('');
+  const [allocBank, setAllocBank] = useState(null);
+  const [banks, setBanks] = useState([]);
 
   const [expDate, setExpDate] = useState(now.toISOString().slice(0, 10));
   const [expCat, setExpCat] = useState('');
@@ -156,7 +162,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
     setLoading(true);
     setBsError('');
     try {
-      const [incR, allocR, expR, subR, pdR, bsR] = await Promise.all([
+      const [incR, allocR, expR, subR, pdR, bsR, bankR] = await Promise.all([
         api.get(`/api/income/${user.id}`, { params: { year, month } }),
         api.get(`/api/allocations/${user.id}`, { params: { year, month } }),
         api.get(`/api/expenses/${user.id}`, { params: { year, month } }),
@@ -166,7 +172,10 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
           setBsError(err?.response?.data?.detail || err?.message || 'Failed to load balance sheet from server.');
           return { data: { data: { is_admin: isAdmin, members: [] } } };
         }),
+        api.get('/api/banks').catch(() => ({ data: { data: [] } })),
       ]);
+
+      setBanks(Array.isArray(bankR.data?.data) ? bankR.data.data : []);
 
       setIncomes(incR.data?.data || []);
       const allocList = allocR.data?.data || [];
@@ -260,9 +269,12 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         date: incDate,
         source: incSource.trim(),
         amount: parseFloat(incAmount),
+        bank_id: incBank?.id || null,
+        bank_name: incBank?.name || null,
       });
       setIncSource('');
       setIncAmount('');
+      setIncBank(null);
       notify('Income added!');
       loadAll();
     } catch (err) {
@@ -279,9 +291,12 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         allocated_amount: parseFloat(allocAmt),
         year,
         month,
+        bank_id: allocBank?.id || null,
+        bank_name: allocBank?.name || null,
       });
       setAllocCat('');
       setAllocAmt('');
+      setAllocBank(null);
       notify('Allocation added!');
       loadAll();
     } catch (err) {
@@ -692,6 +707,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
               { id: 'expenses', label: 'Expenses', icon: Receipt },
               { id: 'review', label: 'Review', icon: BarChart3 },
               { id: 'balance_sheet', label: '₹ Balance Sheet', icon: IndianRupee },
+              { id: 'bank_balance', label: 'Bank Balance', icon: Landmark },
               ...(isAdmin ? [{ id: 'members', label: 'Manage Members', icon: Users }] : []),
             ].map((t) => {
               const Icon = t.icon;
@@ -743,6 +759,16 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                 <input type="text" required value={incSource} onChange={(e) => setIncSource(e.target.value)} placeholder="Salary, Freelance..." className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Deposit Bank</label>
+                <BankSelect
+                  banks={banks}
+                  value={incBank}
+                  onChange={setIncBank}
+                  onBankCreated={(b) => setBanks((prev) => [...prev, b])}
+                  placeholder="Select or add Deposit Bank"
+                />
+              </div>
+              <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Amount (₹)</label>
                 <input type="number" step="0.01" min="1" required value={incAmount} onChange={(e) => setIncAmount(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               </div>
@@ -762,6 +788,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                       <tr className="text-left text-xs uppercase text-slate-500 border-b border-slate-200">
                         <th className="py-2">Date</th>
                         <th className="py-2">Source</th>
+                        <th className="py-2">Deposit Bank</th>
                         <th className="py-2 text-right">Amount</th>
                         <th className="py-2 text-right">Action</th>
                       </tr>
@@ -771,6 +798,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                         <tr key={inc.id} className="border-b border-slate-100">
                           <td className="py-2.5">{inc.Date || inc.date}</td>
                           <td className="py-2.5 font-medium">{inc.Source || inc.source}</td>
+                          <td className="py-2.5 text-xs text-slate-600">{inc.bank_name || '—'}</td>
                           <td className="py-2.5 text-right font-semibold text-emerald-600">{fmtINR(inc.Amount ?? inc.amount)}</td>
                           <td className="py-2.5 text-right">
                             <button
@@ -808,6 +836,16 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Allocated Amount (₹)</label>
                   <input type="number" step="0.01" min="1" required value={allocAmt} onChange={(e) => setAllocAmt(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Bank</label>
+                  <BankSelect
+                    banks={banks}
+                    value={allocBank}
+                    onChange={setAllocBank}
+                    onBankCreated={(b) => setBanks((prev) => [...prev, b])}
+                    placeholder="Select or add Bank"
+                  />
+                </div>
                 <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
                   Save Allocation
                 </button>
@@ -838,7 +876,14 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                     return (
                       <div key={a.id || cat} className="p-4 rounded-xl border border-slate-200">
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="font-bold text-slate-900">{cat}</span>
+                          <span className="font-bold text-slate-900">
+                            {cat}
+                            {a.bank_name ? (
+                              <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
+                                {a.bank_name}
+                              </span>
+                            ) : null}
+                          </span>
                           <div className="flex items-center gap-3 text-xs">
                             <span>Alloc: <b>{fmtINR(alloc)}</b></span>
                             <span>Spent: <b className="text-rose-600">{fmtINR(spent)}</b></span>
@@ -1090,6 +1135,11 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
             allocations={allocations}
             expenses={expenses}
           />
+        )}
+
+        {/* TAB: BANK BALANCE */}
+        {!isSuperAdmin && activeTab === 'bank_balance' && (
+          <BankBalanceTab userId={user.id} defaultYear={year} notify={notify} />
         )}
 
         {/* TAB 6: MANAGE MEMBERS (ADMIN) */}
