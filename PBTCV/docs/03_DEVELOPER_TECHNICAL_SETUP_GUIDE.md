@@ -194,7 +194,7 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - Added `BudgetTrackerMobile/src/theme.js` and `BudgetTrackerMobile/src/screens/ReviewAnalyticsScreen.js` (registered in `BudgetTrackerMobile/App.js` and linked from `DashboardScreen.js`), plus `Reset Pwd` in `ViewFamilyMembersScreen.js`.
 - **Bank Tracking & Bank Balance Endpoints (`api.py` & `web-react/`):**
   - `GET /api/banks` (returns master + custom banks) and `POST /api/banks` (`{ name }`, case-insensitive dedup).
-  - `POST /api/income` & `POST /api/allocations` accept optional `bank_id` and `bank_name` (auto-persisting new banks).
+  - `POST /api/income`, `POST /api/allocations`, and `PUT /api/allocations/{allocation_id}` accept optional `bank_id` and `bank_name` (auto-persisting new banks).
   - `GET /api/bank-balance/{user_id}?year=YYYY` and `POST /api/bank-balance/adjustments` (`{ user_id, year, bank_id, adjustment_type, amount, reason }`).
   - React components: `web-react/src/components/BankSelect.jsx` and `web-react/src/components/BankBalanceTab.jsx`.
 - **Mobile & Telegram Bank Sync:**

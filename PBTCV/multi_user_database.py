@@ -1494,8 +1494,8 @@ class MultiUserDB:
             return pd.DataFrame(columns=["id", "category", "year", "month", "allocated_amount", "spent_amount", "balance"])
 
     
-    def update_allocation(self, allocation_id, user_id, category, allocated_amount, year, month):
-        """Update an allocation entry by ID with period"""
+    def update_allocation(self, allocation_id, user_id, category, allocated_amount, year, month, bank_id=None, bank_name=None):
+        """Update an allocation entry by ID with period and optional bank."""
         try:
             cursor = self.conn.cursor()
             
@@ -1511,10 +1511,10 @@ class MultiUserDB:
             spent_amount = float(result['spent_amount'])
             new_balance = float(allocated_amount) - spent_amount
             
-            # Update the allocation with year/month
+            # Update the allocation with year/month and bank
             self._execute(cursor,
-                'UPDATE allocations SET category = ?, year = ?, month = ?, allocated_amount = ?, balance = ? WHERE id = ? AND user_id = ?',
-                (category, year, month, float(allocated_amount), new_balance, allocation_id, user_id)
+                'UPDATE allocations SET category = ?, year = ?, month = ?, allocated_amount = ?, balance = ?, bank_id = ?, bank_name = ? WHERE id = ? AND user_id = ?',
+                (category, year, month, float(allocated_amount), new_balance, bank_id, bank_name, allocation_id, user_id)
             )
             self.conn.commit()
             return True

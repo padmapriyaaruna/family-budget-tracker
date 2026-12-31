@@ -1441,13 +1441,23 @@ def update_allocation(
     """
     Update allocation
     """
+    resolved_bank_id = request.bank_id
+    resolved_bank_name = request.bank_name
+    if request.bank_name and request.bank_name.strip():
+        bank_obj = db.get_or_create_bank(request.bank_name, current_user.get("user_id"))
+        if bank_obj:
+            resolved_bank_id = bank_obj["id"]
+            resolved_bank_name = bank_obj["name"]
+
     success = db.update_allocation(
         allocation_id,
         request.user_id,
         request.category,
         request.allocated_amount,
         request.year,
-        request.month
+        request.month,
+        bank_id=resolved_bank_id,
+        bank_name=resolved_bank_name,
     )
     
     if not success:

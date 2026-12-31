@@ -69,9 +69,11 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
   const [expColFilters, setExpColFilters] = useState({});
   const [expSort, setExpSort] = useState({ col: null, dir: null });
 
-  // Edit & Delete Expense modal states
+  // Edit & Delete Expense / Allocation modal states
   const [editingExpense, setEditingExpense] = useState(null);
   const [deletingExpense, setDeletingExpense] = useState(null);
+  const [editingAllocation, setEditingAllocation] = useState(null);
+  const [deletingAllocation, setDeletingAllocation] = useState(null);
   const [editBusy, setEditBusy] = useState(false);
 
   const [incomes, setIncomes] = useState([]);
@@ -534,6 +536,42 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
     }
   };
 
+  const handleUpdateAllocation = async (e) => {
+    e.preventDefault();
+    if (!editingAllocation) return;
+    setEditBusy(true);
+    try {
+      await api.put(`/api/allocations/${editingAllocation.id}`, {
+        user_id: user.id,
+        category: editingAllocation.category.trim(),
+        allocated_amount: parseFloat(editingAllocation.allocated_amount),
+        year,
+        month,
+        bank_id: editingAllocation.bank?.id || null,
+        bank_name: editingAllocation.bank?.name || null,
+      });
+      notify('Allocation updated!');
+      setEditingAllocation(null);
+      loadAll();
+    } catch (err) {
+      notify(err?.response?.data?.detail || 'Failed to update allocation', 'error');
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const confirmDeleteAllocation = async () => {
+    if (!deletingAllocation) return;
+    try {
+      await api.delete(`/api/allocations/${deletingAllocation.id}`);
+      notify('Allocation deleted');
+      setDeletingAllocation(null);
+      loadAll();
+    } catch (err) {
+      notify(err?.response?.data?.detail || 'Failed to delete allocation', 'error');
+    }
+  };
+
   const confirmDeleteExpense = async () => {
     if (!deletingExpense) return;
     try {
@@ -891,16 +929,38 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                               Bal: {fmtINR(bal)}
                             </span>
                             {a.id && (
-                              <button
-                                onClick={async () => {
-                                  await api.delete(`/api/allocations/${a.id}`);
-                                  notify('Allocation deleted');
-                                  loadAll();
-                                }}
-                                className="text-rose-500 hover:text-rose-700"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  title="Edit Allocation"
+                                  onClick={() =>
+                                    setEditingAllocation({
+                                      id: a.id,
+                                      category: cat,
+                                      allocated_amount: String(alloc),
+                                      bank: a.bank_name ? { id: a.bank_id || null, name: a.bank_name } : null,
+                                    })
+                                  }
+                                  className="text-indigo-500 hover:text-indigo-700 p-1"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete Allocation"
+                                  onClick={() =>
+                                    setDeletingAllocation({
+                                      id: a.id,
+                                      category: cat,
+                                      allocated_amount: alloc,
+                                      bank_name: a.bank_name || null,
+                                    })
+                                  }
+                                  className="text-rose-500 hover:text-rose-700 p-1"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -1777,6 +1837,108 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
                 className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm"
               >
                 Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT ALLOCATION MODAL */}
+      {editingAllocation && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-base">Edit Allocation</h3>
+              <button onClick={() => setEditingAllocation(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateAllocation} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+                <input
+                  type="text"
+                  required
+                  value={editingAllocation.category}
+                  onChange={(e) => setEditingAllocation({ ...editingAllocation, category: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Allocated Amount (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  required
+                  value={editingAllocation.allocated_amount}
+                  onChange={(e) => setEditingAllocation({ ...editingAllocation, allocated_amount: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Bank</label>
+                <BankSelect
+                  banks={banks}
+                  value={editingAllocation.bank}
+                  onChange={(b) => setEditingAllocation({ ...editingAllocation, bank: b })}
+                  onBankCreated={(b) => setBanks((prev) => [...prev, b])}
+                  placeholder="Select or add Bank"
+                />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingAllocation(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editBusy}
+                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {editBusy ? 'Saving...' : 'Update Allocation'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE ALLOCATION CONFIRMATION MODAL */}
+      {deletingAllocation && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-base">Confirm Delete Allocation</h3>
+              <button onClick={() => setDeletingAllocation(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-600">
+              Are you sure you want to permanently delete this allocation?
+            </p>
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs space-y-1 text-slate-800">
+              <div><b>Category:</b> {deletingAllocation.category}</div>
+              {deletingAllocation.bank_name && <div><b>Bank:</b> {deletingAllocation.bank_name}</div>}
+              <div><b>Allocated:</b> {fmtINR(deletingAllocation.allocated_amount)}</div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingAllocation(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteAllocation}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm"
+              >
+                Delete Allocation
               </button>
             </div>
           </div>
