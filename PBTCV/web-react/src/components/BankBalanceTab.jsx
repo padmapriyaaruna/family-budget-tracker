@@ -204,7 +204,7 @@ export default function BankBalanceTab({ userId, defaultYear, notify }) {
           </h3>
           {summary.rows.length === 0 ? (
             <div className="p-6 text-center text-sm text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
-              No bank activity recorded yet. Select a <b>Deposit Bank</b> when adding Income or a <b>Bank</b> when adding an Allocation to see live bank balances here.
+              No bank activity recorded yet. Select a <b>Bank</b> when adding an Allocation to see live bank balances here.
             </div>
           ) : (
             <div className="overflow-x-auto">

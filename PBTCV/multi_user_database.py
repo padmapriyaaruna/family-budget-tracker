@@ -3274,32 +3274,9 @@ class MultiUserDB:
             bank_by_id = {b["id"]: b["name"] for b in banks_list}
             bank_by_lower = {b["name"].lower(): b["id"] for b in banks_list}
 
-            # Income per (bank_id, year)
-            inc_map = {}
-            years_seen = {target_yr}
-            self._execute(
-                cursor,
-                "SELECT date, amount, bank_id, bank_name FROM income WHERE user_id = ?",
-                (user_id,),
-            )
-            for r in cursor.fetchall():
-                dt = _col(r, "date", 0)
-                amt = float(_col(r, "amount", 1) or 0.0)
-                bid = _col(r, "bank_id", 2)
-                bname = _col(r, "bank_name", 3)
-                if not bid and bname:
-                    bid = bank_by_lower.get(str(bname).strip().lower())
-                if not bid or not dt or len(str(dt)) < 4:
-                    continue
-                try:
-                    yr = int(str(dt)[:4])
-                except ValueError:
-                    continue
-                years_seen.add(yr)
-                inc_map[(int(bid), yr)] = inc_map.get((int(bid), yr), 0.0) + amt
-
-            # Allocations per (bank_id, year)
+            # Allocations per (bank_id, year) (Income bank accounts are excluded from Bank Balance)
             alloc_map = {}
+            years_seen = {target_yr}
             self._execute(
                 cursor,
                 "SELECT year, allocated_amount, bank_id, bank_name FROM allocations WHERE user_id = ?",
@@ -3354,7 +3331,7 @@ class MultiUserDB:
                     })
 
             active_bank_ids = sorted(
-                {k[0] for k in inc_map} | {k[0] for k in alloc_map} | {k[0] for k in adj_map},
+                {k[0] for k in alloc_map} | {k[0] for k in adj_map},
                 key=lambda bid: bank_by_id.get(bid, "").lower(),
             )
             sorted_years = sorted(y for y in years_seen if y <= target_yr)
@@ -3364,7 +3341,7 @@ class MultiUserDB:
                 prev_closing = 0.0
                 yr_data = None
                 for yr in sorted_years:
-                    net_flow = inc_map.get((bid, yr), 0.0) + alloc_map.get((bid, yr), 0.0)
+                    net_flow = alloc_map.get((bid, yr), 0.0)
                     cum_val = prev_closing + net_flow
                     debt = adj_map.get((bid, yr, "DEBT"), 0.0)
                     adhoc_add = adj_map.get((bid, yr, "ADHOC_ADD"), 0.0)
