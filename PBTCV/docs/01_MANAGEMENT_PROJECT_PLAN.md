@@ -108,3 +108,6 @@ This project adds a **Telegram Expense-Tracking Bot** (`@bdgttrac_bot`) to the e
   - Added pre-seeded `banks` master table (28 major Indian banks + custom bank creation deduplicated case-insensitively) and `bank_id`/`bank_name` columns on `income` and `allocations`.
   - Added searchable/creatable **Deposit Bank** dropdown in Add Income and **Bank** dropdown in Add Allocation (`BankSelect.jsx`).
   - Added **Bank Balance** tab (`#/bank-balance`, `BankBalanceTab.jsx`) immediately after `₹ Balance Sheet` with Year filter, 6-column summary table (`Bank`, `Bal Car Prev Yr`, `Curr Yr Bal`, `Debt`, `Add Adhoc Amt`, `Adhoc Amt Sub`), mandatory **Reason** popup modal on Debt/Ad-hoc edits, and a right-side **Adjustment Reasons** audit log panel.
+- **Mobile & Telegram Bank Tracking Sync (`BudgetTrackerMobile/`, `telegram_service.py`):**
+  - Replicated searchable/creatable `BankPickerModal` into `AddIncomeScreen.js` (Deposit Bank) and `AddAllocationScreen.js` (Bank), and added `BankBalanceScreen.js` (Year selector, `Bal Car Prev Yr`, `Curr Yr Bal`, editable `Debt`/`Add Adhoc Amt`/`Adhoc Amt Sub` with Reason popup modal, and Adjustment Reasons log) wired to `DashboardScreen.js` & `App.js`.
+  - Updated `telegram_service.py` expense entry (`_get_payment_detail_options`) to merge saved payment details with the master `banks` list during expense slot-filling.

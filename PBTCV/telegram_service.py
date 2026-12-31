@@ -377,6 +377,22 @@ def _step_back(
     _prompt_next_missing_field(db, chat_id, user_id, draft, recalculate_cb)
 
 
+def _get_payment_detail_options(db: Any, user_id: int, limit: int = 10) -> List[str]:
+    """Merge user's saved payment details with master banks list (case-insensitive dedup)."""
+    saved = db.get_user_distinct_payment_details(user_id, limit=limit) or []
+    master_banks = [b["name"] for b in (db.get_banks() or [])] if hasattr(db, "get_banks") else []
+    merged: List[str] = []
+    seen = set()
+    for item in list(saved) + master_banks:
+        clean = str(item or "").strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            merged.append(clean)
+        if len(merged) >= limit:
+            break
+    return merged
+
+
 def _prompt_next_missing_field(
     db: Any,
     chat_id: int,
@@ -444,7 +460,7 @@ def _prompt_next_missing_field(
     if not draft.get("payment_details"):
         draft["awaiting_field"] = "payment_details"
         db.upsert_pending_expense(chat_id=chat_id, user_id=user_id, **draft)
-        banks = db.get_user_distinct_payment_details(user_id, limit=8) or []
+        banks = _get_payment_detail_options(db, user_id, limit=10)
         buttons = [(bank, f"bank_i:{idx}") for idx, bank in enumerate(banks)]
         buttons.append(("✏️ Type Other", "bank:__other__"))
         send_message(
@@ -918,7 +934,7 @@ def _handle_callback_query(
     elif data.startswith("bank_i:"):
         try:
             idx = int(data.split(":", 1)[1])
-            banks = db.get_user_distinct_payment_details(user_id, limit=8) or []
+            banks = _get_payment_detail_options(db, user_id, limit=10)
             if 0 <= idx < len(banks):
                 draft["payment_details"] = banks[idx]
         except (ValueError, IndexError):

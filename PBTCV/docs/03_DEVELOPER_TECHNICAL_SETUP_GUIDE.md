@@ -197,3 +197,7 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `POST /api/income` & `POST /api/allocations` accept optional `bank_id` and `bank_name` (auto-persisting new banks).
   - `GET /api/bank-balance/{user_id}?year=YYYY` and `POST /api/bank-balance/adjustments` (`{ user_id, year, bank_id, adjustment_type, amount, reason }`).
   - React components: `web-react/src/components/BankSelect.jsx` and `web-react/src/components/BankBalanceTab.jsx`.
+- **Mobile & Telegram Bank Sync:**
+  - `BudgetTrackerMobile/src/services/api.js`: Added `getBanks`, `createBank`, `getBankBalance`, `addBankAdjustment`.
+  - `BudgetTrackerMobile/src/components/BankPickerModal.js`, `BudgetTrackerMobile/src/screens/BankBalanceScreen.js`, `AddIncomeScreen.js`, `AddAllocationScreen.js`, `DashboardScreen.js`, `App.js`.
+  - `telegram_service.py`: `_get_payment_detail_options(db, user_id)` merges `get_user_distinct_payment_details` with `db.get_banks()` for `payment_details` selection during expense entry.
