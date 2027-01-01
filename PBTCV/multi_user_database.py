@@ -102,7 +102,12 @@ class MultiUserDB:
                 self._execute(cursor, query, params)
                 rows = cursor.fetchall()
                 if rows:
-                    return pd.DataFrame([dict(r) for r in rows])
+                    from decimal import Decimal
+                    clean_rows = [
+                        {k: (float(v) if isinstance(v, Decimal) else v) for k, v in dict(r).items()}
+                        for r in rows
+                    ]
+                    return pd.DataFrame(clean_rows)
                 col_names = columns or ([d[0] for d in cursor.description] if cursor.description else [])
                 return pd.DataFrame(columns=col_names)
             except Exception as e:

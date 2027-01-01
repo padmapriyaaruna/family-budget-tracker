@@ -1049,8 +1049,8 @@ def get_dashboard(
     for allocation in allocations_list:
         category = allocation.get('Category', allocation.get('category'))
         if category:
-            actual_spent = category_spent.get(category, 0)
-            allocated_amount = allocation.get('Allocated Amount', allocation.get('allocated_amount', 0))
+            actual_spent = float(category_spent.get(category, 0) or 0.0)
+            allocated_amount = float(allocation.get('Allocated Amount', allocation.get('allocated_amount', 0)) or 0.0)
             if 'Spent Amount' in allocation:
                 allocation['Spent Amount'] = actual_spent
                 allocation['Balance'] = allocated_amount - actual_spent
@@ -1058,11 +1058,11 @@ def get_dashboard(
                 allocation['spent_amount'] = actual_spent
                 allocation['balance'] = allocated_amount - actual_spent
 
-    total_allocated = sum(
-        item.get('Allocated Amount', item.get('allocated_amount', 0))
+    total_allocated = float(sum(
+        float(item.get('Allocated Amount', item.get('allocated_amount', 0)) or 0.0)
         for item in allocations_list
-    )
-    total_spent = sum(category_spent.values())
+    ))
+    total_spent = float(sum(float(v or 0.0) for v in category_spent.values()))
     budget_used_percentage = round((float(total_expenses) / float(total_income)) * 100, 2) if total_income > 0 else 0
 
     return {
