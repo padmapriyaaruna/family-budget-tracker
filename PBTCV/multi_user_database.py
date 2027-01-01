@@ -6,6 +6,7 @@ import sqlite3
 import hashlib
 import secrets
 import os
+import threading
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import pandas as pd
@@ -44,13 +45,13 @@ class MultiUserDB:
     def __init__(self, db_path=None):
         """Initialize database connection"""
         self.use_postgres = USE_POSTGRES
-        
+        self._local = threading.local()
+
         if USE_POSTGRES:
-            # psycopg2 for regular queries
-            self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor, connect_timeout=10)
-            self.conn.autocommit = False
+            self.db_path = None
+            self.conn = self._create_connection()
             print("✅ Connected to PostgreSQL")
-            
+
             # SQLAlchemy engine for pandas queries (fixes connection issues)
             self.engine = create_engine(
                 SA_DATABASE_URL,
@@ -58,34 +59,57 @@ class MultiUserDB:
                 connect_args={"sslmode": "require"}
             )
             print("✅ SQLAlchemy engine created for pandas queries")
-            self.db_path = None
         else:
             if db_path is None:
                 db_path = "/data/family_budget.db" if os.path.exists("/data") else os.path.join(os.path.dirname(__file__), "family_budget.db")
             self.db_path = db_path
-            self.conn = sqlite3.connect(db_path, check_same_thread=False)
-            self.conn.row_factory = sqlite3.Row
+            self.conn = self._create_connection()
             self.engine = None  # No engine needed for SQLite
             print("✅ Connected to SQLite")
-        
+
         self._initialize_tables()
-    
+
+    def _create_connection(self):
+        """Create a new DB connection for the current thread."""
+        if self.use_postgres:
+            conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor, connect_timeout=10)
+            conn.autocommit = False
+            return conn
+        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    @property
+    def conn(self):
+        """Thread-local DB connection so concurrent FastAPI requests never collide."""
+        c = getattr(self._local, "conn", None)
+        if c is None or (self.use_postgres and getattr(c, "closed", 0) != 0):
+            c = self._create_connection()
+            self._local.conn = c
+        return c
+
+    @conn.setter
+    def conn(self, value):
+        self._local.conn = value
+
     def _ensure_connection(self):
-        """Ensure database connection is alive, reconnect if needed"""
+        """Ensure current thread's database connection is alive, reconnect if needed"""
         if self.use_postgres:
             try:
-                # Recover cleanly if a previous query left the PG transaction aborted
-                if getattr(self.conn, "info", None) and self.conn.info.transaction_status == 3:
-                    self.conn.rollback()
-                cursor = self.conn.cursor()
+                c = self.conn
+                if getattr(c, "info", None) and c.info.transaction_status == 3:
+                    c.rollback()
+                cursor = c.cursor()
                 cursor.execute('SELECT 1')
                 cursor.close()
             except Exception:
                 print("Connection lost, reconnecting...")
-                import psycopg2
-                from psycopg2.extras import RealDictCursor
-                self.conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor, connect_timeout=10)
-                self.conn.autocommit = False
+                try:
+                    if getattr(self._local, "conn", None) is not None:
+                        self._local.conn.close()
+                except Exception:
+                    pass
+                self.conn = self._create_connection()
                 print("✅ Reconnected to PostgreSQL")
     
     def _execute(self, cursor, query, params=None):
@@ -605,35 +629,36 @@ class MultiUserDB:
             return (False, None, f"Error: {str(e)}")
     
     def authenticate_user(self, email, password):
-        """Authenticate user and return user info"""
-        try:
-            # Ensure connection is alive
-            self._ensure_connection()
+        """Authenticate user and return user info (retries once on stale/dropped DB connection)."""
+        clean_email = (email or "").strip()
+        password_hash = self._hash_password(password)
 
-            clean_email = (email or "").strip()
-            cursor = self.conn.cursor()
-            password_hash = self._hash_password(password)
-
-            self._execute(cursor, '''
-                SELECT id, household_id, email, full_name, role, relationship, is_active
-                FROM users
-                WHERE LOWER(email) = LOWER(?) AND password_hash = ?
-            ''', (clean_email, password_hash))
-
-            user = cursor.fetchone()
-
-            if user:
-                if user['is_active']:
-                    return (True, dict(user))
-                return (False, None)
-            return (False, None)
-        except Exception as e:
-            print(f"Authentication error: {str(e)}")
+        for attempt in range(2):
             try:
-                self.conn.rollback()
-            except Exception:
-                pass
-            return (False, None)
+                self._ensure_connection()
+                cursor = self.conn.cursor()
+                self._execute(cursor, '''
+                    SELECT id, household_id, email, full_name, role, relationship, is_active
+                    FROM users
+                    WHERE LOWER(email) = LOWER(?) AND password_hash = ?
+                ''', (clean_email, password_hash))
+                user = cursor.fetchone()
+                if user:
+                    return (True, dict(user)) if user['is_active'] else (False, None)
+                return (False, None)
+            except Exception as e:
+                print(f"Authentication error (attempt {attempt + 1}): {str(e)}")
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                if attempt == 0 and self.use_postgres:
+                    try:
+                        self.conn = self._create_connection()
+                        continue
+                    except Exception:
+                        pass
+                return (False, None)
     
     def generate_invite_token(self):
         """Generate unique invite token"""
