@@ -686,7 +686,7 @@ export default function SuperAdminPanel({ notify, onImpersonate }) {
 
       {/* LOGIN AS FAMILY (IMPERSONATION) MODAL */}
       {impersonateHouse && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900">Login as {impersonateHouse.name}</h3>
@@ -743,7 +743,7 @@ export default function SuperAdminPanel({ notify, onImpersonate }) {
 
       {/* DELETE FAMILY CONFIRMATION */}
       {confirmDelHouse && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <h3 className="font-bold text-slate-900">Delete Household?</h3>
             <p className="text-sm text-slate-600">Are you sure you want to delete <b>{confirmDelHouse.name}</b> and all its data?</p>
@@ -757,7 +757,7 @@ export default function SuperAdminPanel({ notify, onImpersonate }) {
 
       {/* DELETE USER CONFIRMATION */}
       {confirmDelUser && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <h3 className="font-bold text-slate-900">Delete User?</h3>
             <p className="text-sm text-slate-600">Are you sure you want to permanently delete <b>{confirmDelUser.full_name}</b>?</p>

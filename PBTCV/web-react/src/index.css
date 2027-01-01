@@ -297,3 +297,10 @@
   background-color: var(--canvas-bg);
   color: var(--input-text);
 }
+
+/* Blurred Translucent Modal Backdrop (immune to Light/Dark surface overrides) */
+.modal-backdrop {
+  background-color: rgba(2, 6, 23, 0.52) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}

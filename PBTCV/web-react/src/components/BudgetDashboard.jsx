@@ -1589,7 +1589,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
       {/* Telegram Modal */}
       {tgOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-bold text-lg">🤖 Telegram Bot Integration</h3>
@@ -1652,7 +1652,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
       {/* EDIT EXPENSE MODAL */}
       {editingExpense && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-base">Edit Expense</h3>
@@ -1803,7 +1803,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
       {/* DELETE MEMBER CONFIRMATION MODAL */}
       {confirmDeleteMember && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-base">Delete Family Member?</h3>
@@ -1845,7 +1845,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
       {/* EDIT ALLOCATION MODAL */}
       {editingAllocation && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-base">Edit Allocation</h3>
@@ -1909,7 +1909,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
       {/* DELETE ALLOCATION CONFIRMATION MODAL */}
       {deletingAllocation && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-base">Confirm Delete Allocation</h3>
@@ -1947,7 +1947,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
       {/* DELETE EXPENSE CONFIRMATION MODAL */}
       {deletingExpense && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-base">Confirm Delete Expense</h3>
