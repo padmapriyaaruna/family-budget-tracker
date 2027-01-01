@@ -3470,17 +3470,17 @@ class MultiUserDB:
             bank_by_id = {b["id"]: b["name"] for b in banks_list}
             bank_by_lower = {b["name"].lower(): b["id"] for b in banks_list}
 
-            # Allocations per (bank_id, year) (Income bank accounts are excluded from Bank Balance)
+            # Leftover balance (allocated - spent) per (bank_id, year) across all months (Income bank accounts excluded)
             alloc_map = {}
             years_seen = {target_yr}
             self._execute(
                 cursor,
-                "SELECT year, allocated_amount, bank_id, bank_name FROM allocations WHERE user_id = ?",
+                "SELECT year, COALESCE(allocated_amount, 0) - COALESCE(spent_amount, 0) AS leftover, bank_id, bank_name FROM allocations WHERE user_id = ?",
                 (user_id,),
             )
             for r in cursor.fetchall():
                 yr = _col(r, "year", 0)
-                amt = float(_col(r, "allocated_amount", 1) or 0.0)
+                amt = float(_col(r, "leftover", 1) or 0.0)
                 bid = _col(r, "bank_id", 2)
                 bname = _col(r, "bank_name", 3)
                 if not bid and bname:

@@ -2737,7 +2737,7 @@ def show_member_expense_tracking(user_id):
                             if not reason_txt or not reason_txt.strip():
                                 st.error("Reason is required.")
                             else:
-                                ok = db.add_bank_balance_adjustment(
+                                ok = db.add_bank_adjustment(
                                     user_id=user_id,
                                     year=p["year"],
                                     bank_id=p["bank_id"],
