@@ -1003,92 +1003,75 @@ def get_dashboard(
         now = datetime.now()
         year = now.year
         month = now.month
-    
-    # Get income (returns DataFrame)
-    income_df = db.get_all_income(user_id)
-    income_list = income_df.to_dict('records') if not income_df.empty else []
-    # Filter by period
-    filtered_income = [i for i in income_list if str(i.get('Date', '')).startswith(f"{year}-{month:02d}")]
-    total_income = sum(item.get('Amount', 0) for item in filtered_income)
-    
-    # Get expenses (returns DataFrame)
-    expenses_df = db.get_all_expenses(user_id)
-    expenses_list = expenses_df.to_dict('records') if not expenses_df.empty else []
-    # Filter by period
-    filtered_expenses = [e for e in expenses_list if str(e.get('Date', '')).startswith(f"{year}-{month:02d}")]
-    total_expenses = sum(item.get('Amount', 0) for item in filtered_expenses)
-    
-    # Calculate spent amount per category from ACTUAL expenses
+
+    # Fast, direct period-scoped queries on thread-local connection (avoids NullPool pandas overhead)
+    db._ensure_connection()
+    cursor = db.conn.cursor()
+
+    def _val(r, key, idx):
+        return r[key] if isinstance(r, dict) else r[idx]
+
+    ym_prefix = f"{year}-{month:02d}%"
+    db._execute(
+        cursor,
+        "SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM income WHERE user_id = ? AND CAST(date AS TEXT) LIKE ?",
+        (user_id, ym_prefix),
+    )
+    inc_row = cursor.fetchone()
+    income_count = int(_val(inc_row, "cnt", 0) or 0) if inc_row else 0
+    total_income = float(_val(inc_row, "total", 1) or 0.0) if inc_row else 0.0
+
+    db._execute(
+        cursor,
+        "SELECT category, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM expenses WHERE user_id = ? AND year = ? AND month = ? GROUP BY category",
+        (user_id, year, month),
+    )
+    exp_rows = cursor.fetchall()
+    expense_count = sum(int(_val(r, "cnt", 1) or 0) for r in exp_rows)
+    total_expenses = sum(float(_val(r, "total", 2) or 0.0) for r in exp_rows)
     category_spent = {}
-    for expense in filtered_expenses:
-        cat = expense.get('Category')
+    for r in exp_rows:
+        cat = _val(r, "category", 0)
         if cat:
-            category_spent[cat] = category_spent.get(cat, 0) + expense.get('Amount', 0)
-    
+            category_spent[cat] = float(_val(r, "total", 2) or 0.0)
+
     # Get allocations (returns list of dicts)
     allocations_result = db.get_all_allocations(user_id, year, month)
-    # Check if it's a DataFrame
     if hasattr(allocations_result, 'to_dict'):
         allocations_list = allocations_result.to_dict('records') if not allocations_result.empty else []
     else:
         allocations_list = allocations_result if allocations_result else []
-    
-    # Update allocations with actual calculated spent amounts
-    # This fixes any drift in the allocations table
+
     for allocation in allocations_list:
         category = allocation.get('Category', allocation.get('category'))
         if category:
-            # Get actual spent for this category (default to 0)
             actual_spent = category_spent.get(category, 0)
             allocated_amount = allocation.get('Allocated Amount', allocation.get('allocated_amount', 0))
-            
-            # Update the allocation object
             if 'Spent Amount' in allocation:
                 allocation['Spent Amount'] = actual_spent
                 allocation['Balance'] = allocated_amount - actual_spent
             else:
                 allocation['spent_amount'] = actual_spent
                 allocation['balance'] = allocated_amount - actual_spent
-            
-            # print(f"DEBUG: Category {category} - Allocated: {allocated_amount}, Calculated Spent: {actual_spent}")
 
-    # Calculate totals from the updated list
     total_allocated = sum(
-        item.get('Allocated Amount', item.get('allocated_amount', 0)) 
+        item.get('Allocated Amount', item.get('allocated_amount', 0))
         for item in allocations_list
     )
-    
-    # Sum the calculated spent amounts, NOT the raw DB values
     total_spent = sum(category_spent.values())
-    
-    # Calculate budget used percentage (total_expenses / total_income * 100)
-    budget_used_percentage = 0
-    
-    print(f"DEBUG Budget Calc - Period: {year}-{month}")
-    print(f"DEBUG Budget Calc - Total Income: {total_income} (from {len(filtered_income)} income records)")
-    print(f"DEBUG Budget Calc - Total Expenses: {total_expenses} (from {len(filtered_expenses)} expense records)")
-    print(f"DEBUG Budget Calc - Allocations: allocated={total_allocated}, spent={total_spent}")
-    print(f"DEBUG Budget Calc - Allocations list sample: {allocations_list[:1] if allocations_list else 'empty'}")
+    budget_used_percentage = round((float(total_expenses) / float(total_income)) * 100, 2) if total_income > 0 else 0
 
-    
-    if total_income > 0:
-        # Force float division and log values for debugging
-        budget_used_percentage = round((float(total_expenses) / float(total_income)) * 100, 2)
-        print(f"DEBUG Budget Calc - Percentage: {budget_used_percentage}% (expenses/income * 100)")
-    else:
-        print(f"DEBUG Budget Calc - No income for period {year}-{month}, percentage set to 0")
-    
     return {
         "status": "success",
         "data": {
             "period": {"year": year, "month": month},
             "income": {
                 "total": total_income,
-                "count": len(filtered_income)
+                "count": income_count
             },
             "expenses": {
                 "total": total_expenses,
-                "count": len(filtered_expenses)
+                "count": expense_count
             },
             "allocations": {
                 "allocated": total_allocated,
