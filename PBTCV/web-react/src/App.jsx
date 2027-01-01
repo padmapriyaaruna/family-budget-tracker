@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import BudgetAuth from './components/BudgetAuth';
 import BudgetDashboard from './components/BudgetDashboard';
 import SplitExApp from './components/SplitExApp';
+import { api } from './api/client';
 
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -115,6 +116,20 @@ export default function App() {
       window.removeEventListener('popstate', onHashOrPop);
     };
   }, [mode, btUser, handleBtLogout]);
+
+  // Auto-logout if API returns 401 (expired/invalid JWT) instead of showing blank tabs
+  useEffect(() => {
+    const onExpired = () => handleBtLogout('Your session expired. Please sign in again.');
+    window.addEventListener('famifi:auth-expired', onExpired);
+    return () => window.removeEventListener('famifi:auth-expired', onExpired);
+  }, [handleBtLogout]);
+
+  // Pre-warm Render API while user is on the login screen
+  useEffect(() => {
+    if (!btUser) {
+      api.get('/health', { timeout: 15000 }).catch(() => {});
+    }
+  }, [btUser]);
 
   // 5-minute inactivity auto-logout across Budget & SplitEx
   useEffect(() => {

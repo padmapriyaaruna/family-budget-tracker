@@ -15,6 +15,21 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const reqUrl = error?.config?.url || '';
+    if (error?.response?.status === 401 && !reqUrl.includes('/api/auth/login')) {
+      localStorage.removeItem('bt_token');
+      localStorage.removeItem('bt_user');
+      localStorage.removeItem('sa_backup_token');
+      localStorage.removeItem('sa_backup_user');
+      window.dispatchEvent(new CustomEvent('famifi:auth-expired'));
+    }
+    return Promise.reject(error);
+  }
+);
+
 export const splitexApi = axios.create({
   baseURL: API_BASE_URL,
   timeout: 60000,
