@@ -4,6 +4,7 @@ Streamlit application with admin and member dashboards
 """
 import streamlit as st
 import os
+import time
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -26,61 +27,134 @@ except Exception as e:
 # Page configuration
 st.set_page_config(
     page_title="Family Budget Tracker",
-    page_icon="👨‍👩‍👧‍👦",
+    page_icon="👛",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# CSS styling
-st.markdown("""
-<style>
-    .block-container {
-        padding-top: 1rem;
-        padding-bottom: 1rem;
-    }
-    [data-testid="stMetricValue"] {
-        font-size: 24px;
-    }
-    
-    /* Hide default Streamlit header */
-    header[data-testid="stHeader"] {
-        display: none;
-    }
-    
-    /* Hide Streamlit menu button */
-    #MainMenu {
-        visibility: hidden;
-    }
-    
-    /* Hide footer */
-    footer {
-        visibility: hidden;
-    }
-    
-    /* Excel-like table styling - minimal and clean */
-    [data-testid="column"] {
-        border-right: 1px solid #e0e0e0;
-        padding: 4px 8px !important;
-    }
-    
-    [data-testid="column"]:last-child {
-        border-right: none;
-    }
-    
-    /* Compact buttons */
-    .stButton button {
-        padding: 4px 10px;
-        font-size: 13px;
-        height: 30px;
-    }
+if 'ui_theme' not in st.session_state:
+    st.session_state.ui_theme = 'dark'
 
-    .login-container {
-       max-width: 500px;
-        margin: auto;
-        padding: 2rem;
-    }
-</style>
-""", unsafe_allow_html=True)
+def _inject_futuristic_theme():
+    """Inject adaptive Dark/Light 3D glassmorphism CSS matching the React Web UI."""
+    is_dark = st.session_state.get('ui_theme', 'dark') == 'dark'
+    if is_dark:
+        bg_grad = "radial-gradient(circle at 15% 15%, #0f2922 0%, #070b14 48%, #0b1120 100%)"
+        card_bg = "rgba(17, 24, 39, 0.72)"
+        card_border = "rgba(52, 211, 153, 0.22)"
+        text_primary = "#f8fafc"
+        text_muted = "#94a3b8"
+        input_bg = "rgba(15, 23, 42, 0.9)"
+        input_border = "rgba(148, 163, 184, 0.32)"
+        tab_bg = "rgba(15, 23, 42, 0.75)"
+        tab_active_bg = "linear-gradient(135deg, #059669, #0d9488)"
+        tab_active_fg = "#ffffff"
+    else:
+        bg_grad = "radial-gradient(circle at 15% 15%, #ecfdf5 0%, #f8fafc 50%, #eff6ff 100%)"
+        card_bg = "rgba(255, 255, 255, 0.85)"
+        card_border = "rgba(16, 185, 129, 0.25)"
+        text_primary = "#0f172a"
+        text_muted = "#475569"
+        input_bg = "#ffffff"
+        input_border = "#cbd5e1"
+        tab_bg = "rgba(241, 245, 249, 0.9)"
+        tab_active_bg = "linear-gradient(135deg, #059669, #0d9488)"
+        tab_active_fg = "#ffffff"
+
+    st.markdown(f"""
+    <style>
+        .stApp {{
+            background: {bg_grad} !important;
+            color: {text_primary} !important;
+        }}
+        .block-container {{
+            padding-top: 1.2rem;
+            padding-bottom: 1.5rem;
+        }}
+        header[data-testid="stHeader"] {{
+            background: transparent !important;
+        }}
+        #MainMenu, footer {{
+            visibility: hidden;
+        }}
+        h1, h2, h3, h4, p, span, label, .stMarkdown {{
+            color: {text_primary};
+        }}
+        .stCaption, small {{
+            color: {text_muted} !important;
+        }}
+        /* 3D Glassmorphism Metric & Container Cards */
+        [data-testid="stMetric"] {{
+            background: {card_bg};
+            backdrop-filter: blur(12px);
+            border: 1px solid {card_border};
+            border-radius: 14px;
+            padding: 12px 16px;
+            box-shadow: 0 10px 25px -10px rgba(0, 0, 0, 0.35);
+            transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }}
+        [data-testid="stMetric"]:hover {{
+            transform: translateY(-2px);
+            box-shadow: 0 14px 28px -10px rgba(16, 185, 129, 0.28);
+        }}
+        [data-testid="stMetricValue"] {{
+            font-size: 24px !important;
+            font-weight: 700 !important;
+            color: {text_primary} !important;
+        }}
+        /* Inputs & Selectboxes */
+        .stTextInput input, .stNumberInput input, .stTextArea textarea,
+        div[data-baseweb="select"] > div {{
+            background-color: {input_bg} !important;
+            color: {text_primary} !important;
+            border: 1px solid {input_border} !important;
+            border-radius: 10px !important;
+        }}
+        /* Futuristic 3D Buttons */
+        .stButton button, .stFormSubmitButton button {{
+            border-radius: 10px !important;
+            font-weight: 600 !important;
+            transition: transform 0.15s ease, box-shadow 0.15s ease !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18) !important;
+        }}
+        .stButton button:hover, .stFormSubmitButton button:hover {{
+            transform: translateY(-1px) !important;
+            box-shadow: 0 6px 16px rgba(16, 185, 129, 0.30) !important;
+        }}
+        /* Horizontal Radio Navigation Tabs */
+        div[data-testid="stRadio"] > div[role="radiogroup"] {{
+            background: {tab_bg};
+            padding: 6px;
+            border-radius: 14px;
+            border: 1px solid {card_border};
+            gap: 6px;
+            flex-wrap: wrap;
+        }}
+        div[data-testid="stRadio"] label {{
+            border-radius: 10px !important;
+            padding: 6px 14px !important;
+            margin: 0 !important;
+            transition: all 0.18s ease;
+        }}
+        div[data-testid="stRadio"] label:has(input:checked) {{
+            background: {tab_active_bg} !important;
+            color: {tab_active_fg} !important;
+            box-shadow: 0 4px 12px rgba(5, 150, 105, 0.35);
+        }}
+        div[data-testid="stRadio"] label:has(input:checked) p,
+        div[data-testid="stRadio"] label:has(input:checked) span {{
+            color: {tab_active_fg} !important;
+            font-weight: 700 !important;
+        }}
+        .login-container {{
+            max-width: 500px;
+            margin: auto;
+            padding: 2rem;
+        }}
+    </style>
+    """, unsafe_allow_html=True)
+
+_inject_futuristic_theme()
 
 # Initialize database 
 @st.cache_resource
@@ -114,32 +188,30 @@ if 'budget_month' not in st.session_state:
 
 DEFAULT_SUBCATEGORIES = [
     "Investment",
-    "Food - Online",
-    "Food - Hotel",
+    "School Fee",
+    "Rent",
+    "Maintenance",
     "Grocery - Online",
     "Grocery - Offline",
-    "School Fee",
-    "Extra-Curricular",
-    "Co-Curricular",
-    "House Rent",
-    "Maintenance",
-    "Vehicle",
-    "Gadgets",
+    "Food - Online",
+    "Food - Offline",
+    "Shopping - Online",
+    "Shopping - Offline",
+    "Mobile",
+    "OTT",
+    "Electricity",
+    "Internet",
     "Others",
+    "Miscalaneous",
 ]
 CUSTOM_SUBCATEGORY_OPTION = "➕ Add Custom Subcategory..."
+CUSTOM_BANK_OPTION = "➕ Add New Bank..."
 
 
 def _get_subcategory_options(user_id: int) -> list:
-    """Merge default subcategories with user's previously saved custom subcategories."""
-    custom = db.get_user_distinct_subcategories(user_id) or []
-    seen = set()
-    merged = []
-    for sub in DEFAULT_SUBCATEGORIES + list(custom):
-        cleaned = (sub or "").strip()
-        if cleaned and cleaned.lower() not in seen:
-            seen.add(cleaned.lower())
-            merged.append(cleaned)
+    """Return global pre-seeded subcategories + custom subcategories from DB."""
+    items = db.get_user_distinct_subcategories(user_id) or list(DEFAULT_SUBCATEGORIES)
+    merged = list(items)
     merged.append(CUSTOM_SUBCATEGORY_OPTION)
     return merged
 
@@ -148,8 +220,8 @@ CUSTOM_PAYMENT_DETAILS_OPTION = "➕ Add Custom Payment Details..."
 
 
 def _get_payment_details_options(user_id: int) -> list:
-    """Return user's previously saved payment details plus custom entry option."""
-    saved = db.get_user_distinct_payment_details(user_id, limit=50) or []
+    """Return user's saved payment details (Allocation banks + user cards) plus custom entry option."""
+    saved = db.get_user_distinct_payment_details(user_id, limit=100) or []
     seen = set()
     merged = []
     for item in saved:
@@ -158,6 +230,43 @@ def _get_payment_details_options(user_id: int) -> list:
             seen.add(cleaned.lower())
             merged.append(cleaned)
     merged.append(CUSTOM_PAYMENT_DETAILS_OPTION)
+    return merged
+
+
+def _render_bank_selector(label: str, key_prefix: str, default_bank_name: str = None):
+    """Render a searchable/creatable Bank selectbox + custom bank input."""
+    banks = db.get_banks() if hasattr(db, "get_banks") else []
+    bank_names = [b["name"] for b in banks]
+    bank_map = {b["name"]: b["id"] for b in banks}
+    options = ["-- None --"] + bank_names + [CUSTOM_BANK_OPTION]
+
+    default_idx = 0
+    if default_bank_name and default_bank_name in bank_names:
+        default_idx = options.index(default_bank_name)
+
+    selected = st.selectbox(label, options=options, index=default_idx, key=f"{key_prefix}_bank_sel")
+    custom_name = ""
+    if selected == CUSTOM_BANK_OPTION:
+        custom_name = st.text_input(
+            "New Bank Name",
+            placeholder="Type new bank name (saved for future use)",
+            key=f"{key_prefix}_bank_custom"
+        ).strip()
+    return selected, custom_name, bank_map
+
+
+def _resolve_bank_selection(selected: str, custom_name: str, bank_map: dict, user_id: int):
+    """Resolve (bank_id, bank_name) from selector, auto-creating custom bank if entered."""
+    if selected == CUSTOM_BANK_OPTION:
+        if custom_name:
+            res = db.get_or_create_bank(custom_name, user_id=user_id)
+            if isinstance(res, dict):
+                return res.get("id"), res.get("name", custom_name)
+            return res, custom_name
+        return None, None
+    if selected and selected != "-- None --":
+        return bank_map.get(selected), selected
+    return None, None
     return merged
 
 
@@ -473,6 +582,12 @@ def show_landing_page():
         )
         st.caption("Splitting bills with friends or on a trip? Track and settle shared expenses effortlessly.")
         if st.button("SplitEx", use_container_width=True, key="splitex_enter_btn"):
+            # Cross-module auth isolation: clear Budget Tracker session when entering SplitEx
+            for k in ("logged_in", "user", "api_token", "telegram_status", "telegram_deep_link", "login_page", "last_activity_ts"):
+                if k == "logged_in":
+                    st.session_state[k] = False
+                else:
+                    st.session_state.pop(k, None)
             st.session_state.splitex_active = True
             st.rerun()
 
@@ -1259,12 +1374,18 @@ def show_member_dashboard():
 def show_member_expense_tracking(user_id):
     """Shared expense tracking UI for both admin and members"""
     
-    # Initialize tab state in session_state
+    # Initialize tab state in session_state + sync with URL query_params
+    tab_options = ["💵 Income", "🎯 Allocations", "💸 Expenses", "📊 Review", "₹ Balance Sheet", "🏦 Bank Balance"]
+    tab_slugs = ["income", "allocations", "expenses", "review", "balance-sheet", "bank-balance"]
+
     if 'active_tab' not in st.session_state:
-        st.session_state.active_tab = 0  # Default to Income tab
-    
-    # Create tab navigation using radio buttons (preserves state across reruns)
-    tab_options = ["💵 Income", "🎯 Allocations", "💸 Expenses", "📊 Review", "₹ Balance Sheet"]
+        qp_tab = None
+        try:
+            qp_tab = st.query_params.get("tab")
+        except Exception:
+            qp_tab = None
+        st.session_state.active_tab = tab_slugs.index(qp_tab) if qp_tab in tab_slugs else 0
+
     selected_tab = st.radio(
         "Navigation", 
         tab_options, 
@@ -1274,8 +1395,12 @@ def show_member_expense_tracking(user_id):
         key="member_tab_selector"
     )
     
-    # Update active tab index
+    # Update active tab index & URL query param
     st.session_state.active_tab = tab_options.index(selected_tab)
+    try:
+        st.query_params["tab"] = tab_slugs[st.session_state.active_tab]
+    except Exception:
+        pass
     
     st.markdown("---")  # Visual separator
     
@@ -1331,6 +1456,7 @@ def show_member_expense_tracking(user_id):
             selected_month = st.session_state.budget_month
             
             st.divider()
+            inc_bank_sel, inc_bank_custom, inc_bank_map = _render_bank_selector("Deposit Bank", "inc_add")
             
             # Add Income Form
             with st.form("income_form", clear_on_submit=True):
@@ -1356,7 +1482,8 @@ def show_member_expense_tracking(user_id):
                 submit_income = st.form_submit_button("➕ Add Income", use_container_width=True)
                 
                 if submit_income and income_source and income_amount > 0:
-                    if db.add_income(user_id, income_date.strftime(config.DATE_FORMAT), income_source, income_amount):
+                    b_id, b_name = _resolve_bank_selection(inc_bank_sel, inc_bank_custom, inc_bank_map, user_id)
+                    if db.add_income(user_id, income_date.strftime(config.DATE_FORMAT), income_source, income_amount, bank_id=b_id, bank_name=b_name):
                         st.success(f"✅ Added {config.CURRENCY_SYMBOL}{income_amount:,.2f}")
                         st.cache_data.clear()
                         st.rerun()
@@ -1389,12 +1516,14 @@ def show_member_expense_tracking(user_id):
                     display_df['Amount'] = display_df['amount'].apply(lambda x: f"{config.CURRENCY_SYMBOL}{float(x):,.2f}")
                     display_df = display_df.rename(columns={
                         'date': 'Date',
-                        'source': 'Source'
+                        'source': 'Source',
+                        'bank_name': 'Bank'
                     })
+                    inc_cols = ['Date', 'Source', 'Bank', 'Amount'] if 'Bank' in display_df.columns else ['Date', 'Source', 'Amount']
                     
                     # Show as dataframe (Excel-like)
                     st.dataframe(
-                        display_df[['Date', 'Source', 'Amount']],
+                        display_df[inc_cols],
                         use_container_width=True,
                         hide_index=True
                     )
@@ -1512,6 +1641,7 @@ def show_member_expense_tracking(user_id):
             
             st.caption("💡 Change period in Income tab to budget for different months")
             st.divider()
+            alloc_bank_sel, alloc_bank_custom, alloc_bank_map = _render_bank_selector("Bank", "alloc_add")
             
             with st.form("allocation_form", clear_on_submit=True):
                 alloc_category = st.text_input("Category", placeholder="e.g., Groceries, Rent")
@@ -1520,6 +1650,7 @@ def show_member_expense_tracking(user_id):
                 submit_alloc = st.form_submit_button("➕ Add Allocation", use_container_width=True)
                 
                 if submit_alloc and alloc_category and alloc_amount > 0:
+                    b_id, b_name = _resolve_bank_selection(alloc_bank_sel, alloc_bank_custom, alloc_bank_map, user_id)
                     # Check if allocation exceeds available budget
                     if alloc_amount > allocation_left:
                         # Show warning and ask for confirmation
@@ -1527,7 +1658,9 @@ def show_member_expense_tracking(user_id):
                             'category': alloc_category,
                             'amount': alloc_amount,
                             'year': st.session_state.budget_year,
-                            'month': st.session_state.budget_month
+                            'month': st.session_state.budget_month,
+                            'bank_id': b_id,
+                            'bank_name': b_name,
                         }
                         st.session_state.show_allocation_warning = True
                         st.rerun()
@@ -1536,7 +1669,7 @@ def show_member_expense_tracking(user_id):
                         year = st.session_state.budget_year
                         month = st.session_state.budget_month
                         
-                        if db.add_allocation(user_id, alloc_category, alloc_amount, year, month):
+                        if db.add_allocation(user_id, alloc_category, alloc_amount, year, month, bank_id=b_id, bank_name=b_name):
                             st.success(f"✅ Created allocation: {alloc_category} for {period_display}")
                             st.cache_data.clear()
                             st.rerun()
@@ -1562,7 +1695,15 @@ def show_member_expense_tracking(user_id):
                 with col_ok:
                     if st.button("✅ OK, Proceed", use_container_width=True, type="primary"):
                         # Add the allocation
-                        if db.add_allocation(user_id, pending['category'], pending['amount'], pending['year'], pending['month']):
+                        if db.add_allocation(
+                            user_id,
+                            pending['category'],
+                            pending['amount'],
+                            pending['year'],
+                            pending['month'],
+                            bank_id=pending.get('bank_id'),
+                            bank_name=pending.get('bank_name'),
+                        ):
                             st.success(f"✅ Created allocation: {pending['category']} (over-allocated)")
                             st.session_state.show_allocation_warning = False
                             st.session_state.pending_allocation = None
@@ -1633,11 +1774,12 @@ def show_member_expense_tracking(user_id):
                 display_df['Allocated'] = display_df['allocated_amount'].apply(lambda x: f"{config.CURRENCY_SYMBOL}{float(x):,.2f}")
                 display_df['Spent'] = display_df['spent_amount'].apply(lambda x: f"{config.CURRENCY_SYMBOL}{float(x):,.2f}")
                 display_df['Balance'] = display_df['balance'].apply(lambda x: f"{config.CURRENCY_SYMBOL}{float(x):,.2f}")
-                display_df = display_df.rename(columns={'category': 'Category'})
+                display_df = display_df.rename(columns={'category': 'Category', 'bank_name': 'Bank'})
+                alloc_cols = ['Category', 'Bank', 'Allocated', 'Spent', 'Balance'] if 'Bank' in display_df.columns else ['Category', 'Allocated', 'Spent', 'Balance']
                 
                 # Show as dataframe (Excel-like)
                 st.dataframe(
-                    display_df[['Category', 'Allocated', 'Spent', 'Balance']],
+                    display_df[alloc_cols],
                     use_container_width=True,
                     hide_index=True
                 )
@@ -1655,39 +1797,59 @@ def show_member_expense_tracking(user_id):
                             idx = options.index(selected_idx)
                             selected_row = allocations_df.iloc[idx]
                             alloc_id = int(selected_row['id'])
-                            
-                            # Show edit form in expander
-                            with st.expander("✏️ Edit Selected Allocation", expanded=False):
-                                new_category = st.text_input("Category", value=selected_row['category'], key=f"edit_cat_{alloc_id}")
-                                new_allocated = st.number_input("Allocated Amount", value=float(selected_row['allocated_amount']), 
-                                                               min_value=0.0, step=100.0, key=f"edit_alloc_{alloc_id}")
-                                st.caption(f"Spent: {config.CURRENCY_SYMBOL}{float(selected_row['spent_amount']):,.2f} (read-only)")
-                                st.caption(f"New Balance: {config.CURRENCY_SYMBOL}{new_allocated - float(selected_row['spent_amount']):,.2f}")
-                                
-                                col_a, col_b = st.columns(2)
-                                if col_a.button("💾 Save Changes", key=f"save_alloc_{alloc_id}"):
-                                    if not new_category or new_category.strip() == "":
-                                        st.error("Category cannot be empty")
-                                    elif new_allocated <= 0:
-                                        st.error("Allocated amount must be greater than 0")
-                                    else:
-                                        # Use year/month from the selected row
-                                        year = int(selected_row['year'])
-                                        month = int(selected_row['month'])
-                                        if db.update_allocation(alloc_id, user_id, new_category, new_allocated, year, month):
-                                            st.success("✅ Updated successfully!")
+
+                            act_col1, act_col2 = st.columns(2)
+                            if act_col1.button("✏️ Edit Selected Allocation", key=f"open_edit_alloc_{alloc_id}", use_container_width=True):
+                                st.session_state.edit_alloc_modal_id = alloc_id
+                            if act_col2.button("🗑️ Delete Allocation", key=f"ask_del_alloc_{alloc_id}", use_container_width=True):
+                                st.session_state.confirm_del_alloc_id = alloc_id
+
+                            if st.session_state.get("edit_alloc_modal_id") == alloc_id:
+                                @st.dialog("✏️ Edit Allocation")
+                                def _edit_alloc_dialog():
+                                    new_category = st.text_input("Category", value=selected_row['category'], key=f"dlg_edit_cat_{alloc_id}")
+                                    new_allocated = st.number_input("Allocated Amount", value=float(selected_row['allocated_amount']), min_value=0.0, step=100.0, key=f"dlg_edit_alloc_{alloc_id}")
+                                    cur_bank = selected_row.get('bank_name') if hasattr(selected_row, 'get') else (selected_row['bank_name'] if 'bank_name' in selected_row else None)
+                                    eb_sel, eb_cust, eb_map = _render_bank_selector("Bank", f"dlg_alloc_{alloc_id}", default_bank_name=cur_bank)
+                                    st.caption(f"Spent: {config.CURRENCY_SYMBOL}{float(selected_row['spent_amount']):,.2f} (read-only) | New Balance: {config.CURRENCY_SYMBOL}{new_allocated - float(selected_row['spent_amount']):,.2f}")
+                                    d1, d2 = st.columns(2)
+                                    if d1.button("💾 Save Changes", key=f"dlg_save_alloc_{alloc_id}", type="primary", use_container_width=True):
+                                        if not new_category or new_category.strip() == "":
+                                            st.error("Category cannot be empty")
+                                        elif new_allocated <= 0:
+                                            st.error("Allocated amount must be greater than 0")
+                                        else:
+                                            eb_id, eb_name = _resolve_bank_selection(eb_sel, eb_cust, eb_map, user_id)
+                                            year = int(selected_row['year'])
+                                            month = int(selected_row['month'])
+                                            if db.update_allocation(alloc_id, user_id, new_category.strip(), new_allocated, year, month, bank_id=eb_id, bank_name=eb_name):
+                                                st.session_state.edit_alloc_modal_id = None
+                                                st.success("✅ Updated successfully!")
+                                                st.cache_data.clear()
+                                                st.rerun()
+                                            else:
+                                                st.error("Failed to update")
+                                    if d2.button("Cancel", key=f"dlg_cancel_alloc_{alloc_id}", use_container_width=True):
+                                        st.session_state.edit_alloc_modal_id = None
+                                        st.rerun()
+                                _edit_alloc_dialog()
+
+                            if st.session_state.get("confirm_del_alloc_id") == alloc_id:
+                                @st.dialog("🗑️ Confirm Delete Allocation")
+                                def _del_alloc_dialog():
+                                    st.warning(f"Delete allocation **{selected_row['category']}** ({config.CURRENCY_SYMBOL}{float(selected_row['allocated_amount']):,.2f})?")
+                                    c1, c2 = st.columns(2)
+                                    if c1.button("Yes, Delete", key=f"dlg_confirm_del_alloc_{alloc_id}", type="primary", use_container_width=True):
+                                        if db.delete_allocation_by_id(alloc_id, user_id):
+                                            st.session_state.confirm_del_alloc_id = None
                                             st.cache_data.clear()
                                             st.rerun()
                                         else:
-                                            st.error("Failed to update")
-                                
-                                if col_b.button("🗑️ Delete Allocation", key=f"del_alloc_{alloc_id}"):
-                                    if db.delete_allocation_by_id(alloc_id, user_id):
-                                        st.success("✅ Deleted successfully!")
-                                        st.cache_data.clear()
+                                            st.error("Failed to delete")
+                                    if c2.button("Cancel", key=f"dlg_cancel_del_alloc_{alloc_id}", use_container_width=True):
+                                        st.session_state.confirm_del_alloc_id = None
                                         st.rerun()
-                                    else:
-                                        st.error("Failed to delete")
+                                _del_alloc_dialog()
 
             else:
                 st.warning(f"No allocations found for {period_display}")
@@ -1831,39 +1993,31 @@ def show_member_expense_tracking(user_id):
                     # Excel-like Filters - Multiselect for each column
                     st.markdown("**🔍 Filters** (Select to filter, leave empty to show all)")
                     
-                    filter_col1, filter_col2, filter_col3, filter_col4, filter_col5 = st.columns(5)
+                    filter_col1, filter_col2, filter_col3, filter_col4 = st.columns(4)
+                    filter_col5, filter_col6, filter_col7 = st.columns(3)
                     
                     # Get unique values for each column
                     all_dates = sorted(filtered_df['date'].unique().tolist())
                     all_categories = sorted(filtered_df['category'].unique().tolist())
                     all_subcategories = sorted(filtered_df['subcategory'].dropna().unique().tolist())
-                    
-                    # Safely get payment modes if column exists
-                    if 'payment_mode' in filtered_df.columns:
-                        all_payment_modes = sorted(filtered_df['payment_mode'].dropna().unique().tolist())
-                    else:
-                        all_payment_modes = []
-                    
+                    all_payment_modes = sorted(filtered_df['payment_mode'].dropna().unique().tolist()) if 'payment_mode' in filtered_df.columns else []
+                    all_payment_details = sorted(filtered_df['payment_details'].dropna().unique().tolist()) if 'payment_details' in filtered_df.columns else []
+                    all_spend_types = sorted(filtered_df['spend_type'].dropna().unique().tolist()) if 'spend_type' in filtered_df.columns else []
                     all_comments = sorted(filtered_df['comment'].dropna().unique().tolist())
                     
                     with filter_col1:
                         selected_dates = st.multiselect("Date", options=all_dates, default=[], key="filter_date")
-                    
                     with filter_col2:
                         selected_categories = st.multiselect("Category", options=all_categories, default=[], key="filter_category")
-                    
                     with filter_col3:
                         selected_subcategories = st.multiselect("Subcategory", options=all_subcategories, default=[], key="filter_subcategory")
-                    
                     with filter_col4:
-                        # Only show payment mode filter if column exists
-                        if all_payment_modes:
-                            selected_payment_modes = st.multiselect("Payment Mode", options=all_payment_modes, default=[], key="filter_payment_mode")
-                        else:
-                            selected_payment_modes = []
-                            st.info("No payment data yet")
-                    
+                        selected_payment_modes = st.multiselect("Payment Mode", options=all_payment_modes, default=[], key="filter_payment_mode") if all_payment_modes else []
                     with filter_col5:
+                        selected_payment_details = st.multiselect("Payment Details", options=all_payment_details, default=[], key="filter_payment_details") if all_payment_details else []
+                    with filter_col6:
+                        selected_spend_types = st.multiselect("Spend Type", options=all_spend_types, default=[], key="filter_spend_type") if all_spend_types else []
+                    with filter_col7:
                         selected_comments = st.multiselect("Comment", options=all_comments, default=[], key="filter_comment")
                     
                     # Apply filters
@@ -1871,16 +2025,16 @@ def show_member_expense_tracking(user_id):
                     
                     if selected_dates:
                         display_df = display_df[display_df['date'].isin(selected_dates)]
-                    
                     if selected_categories:
                         display_df = display_df[display_df['category'].isin(selected_categories)]
-                    
                     if selected_subcategories:
                         display_df = display_df[display_df['subcategory'].isin(selected_subcategories)]
-                    
                     if selected_payment_modes and 'payment_mode' in display_df.columns:
                         display_df = display_df[display_df['payment_mode'].isin(selected_payment_modes)]
-                    
+                    if selected_payment_details and 'payment_details' in display_df.columns:
+                        display_df = display_df[display_df['payment_details'].isin(selected_payment_details)]
+                    if selected_spend_types and 'spend_type' in display_df.columns:
+                        display_df = display_df[display_df['spend_type'].isin(selected_spend_types)]
                     if selected_comments:
                         display_df = display_df[display_df['comment'].isin(selected_comments)]
                     
@@ -2052,12 +2206,24 @@ def show_member_expense_tracking(user_id):
                                                 st.error("Failed to update")
                                     
                                     if col_b.button("🗑️ Delete Expense", key=f"del_exp_{expense_id}"):
-                                        if db.delete_expense(expense_id, user_id, selected_row['category'], float(selected_row['amount'])):
-                                            st.success("✅ Deleted successfully!")
-                                            st.cache_data.clear()
-                                            st.rerun()
-                                        else:
-                                            st.error("Failed to delete")
+                                        st.session_state.confirm_del_exp_id = expense_id
+
+                                    if st.session_state.get("confirm_del_exp_id") == expense_id:
+                                        @st.dialog("🗑️ Confirm Delete Expense")
+                                        def _del_exp_dialog():
+                                            st.warning(f"Delete expense **{selected_row['category']}** ({config.CURRENCY_SYMBOL}{float(selected_row['amount']):,.2f} on {selected_row['date']})?")
+                                            dc1, dc2 = st.columns(2)
+                                            if dc1.button("Yes, Delete", key=f"dlg_confirm_del_exp_{expense_id}", type="primary", use_container_width=True):
+                                                if db.delete_expense(expense_id, user_id, selected_row['category'], float(selected_row['amount'])):
+                                                    st.session_state.confirm_del_exp_id = None
+                                                    st.cache_data.clear()
+                                                    st.rerun()
+                                                else:
+                                                    st.error("Failed to delete")
+                                            if dc2.button("Cancel", key=f"dlg_cancel_del_exp_{expense_id}", use_container_width=True):
+                                                st.session_state.confirm_del_exp_id = None
+                                                st.rerun()
+                                        _del_exp_dialog()
                 else:
                     st.warning(f"No expenses found for {period_display}")
                     st.caption("💡 Use the form on the left to add expenses for this period")
@@ -2255,84 +2421,101 @@ def show_member_expense_tracking(user_id):
                 total_spent = float(combined_alloc_df["Spent Amount"].sum()) if not combined_alloc_df.empty else 0.0
                 total_balance = float(combined_alloc_df["Balance"].sum()) if not combined_alloc_df.empty else 0.0
                 remaining_liquidity = total_income - total_allocated
-                
-                # Display metrics
-                col1, col2, col3, col4 = st.columns(4)
-                with col1:
-                    st.metric("💰 Total Income", f"{config.CURRENCY_SYMBOL}{total_income:,.2f}")
-                with col2:
-                    st.metric("🎯 Total Allocated", f"{config.CURRENCY_SYMBOL}{total_allocated:,.2f}")
-                with col3:
-                    st.metric("💸 Total Spent", f"{config.CURRENCY_SYMBOL}{total_spent:,.2f}")
-                with col4:
-                    st.metric("💵 Liquidity", f"{config.CURRENCY_SYMBOL}{remaining_liquidity:,.2f}")
+                net_savings_rate = ((total_income - total_spent) / total_income * 100.0) if total_income > 0 else 0.0
+                utilization_pct = (total_spent / total_allocated * 100.0) if total_allocated > 0 else 0.0
+
+                # Load expenses for the selected period(s) for velocity, spend type, payment mode & subcategory charts
+                all_exp_df = db.get_expenses_with_ids(user_id)
+                period_exp_df = pd.DataFrame()
+                if not all_exp_df.empty:
+                    all_exp_df['date_parsed'] = pd.to_datetime(all_exp_df['date'], errors='coerce')
+                    period_exp_df = all_exp_df[
+                        (all_exp_df['date_parsed'].dt.year.isin(selected_years)) &
+                        (all_exp_df['date_parsed'].dt.month.isin(selected_months))
+                    ].copy()
+                tx_count = len(period_exp_df)
+
+                # KPI Health Strip
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("💰 Total Income", f"{config.CURRENCY_SYMBOL}{total_income:,.2f}", delta=f"Liquidity {config.CURRENCY_SYMBOL}{remaining_liquidity:,.0f}")
+                k2.metric("📈 Net Savings Rate", f"{net_savings_rate:.1f}%", delta=f"Saved {config.CURRENCY_SYMBOL}{max(total_income - total_spent, 0):,.0f}")
+                k3.metric("🎯 Budget Utilization", f"{utilization_pct:.1f}%", delta=f"Left {config.CURRENCY_SYMBOL}{total_balance:,.0f}")
+                k4.metric("🧾 Transactions", f"{tx_count}", delta=f"Spent {config.CURRENCY_SYMBOL}{total_spent:,.0f}")
                 
                 st.divider()
                 
-                # Charts
+                # Charts Row 1: Category Donut & Allocated vs Spent
                 if not combined_alloc_df.empty:
                     col1, col2 = st.columns(2)
                     
                     with col1:
-                        st.subheader("Allocation Breakdown")
-                        # Aggregate by category if multi-period
-                        if len(selected_years) > 1 or len(selected_months) > 1:
-                            agg_alloc = combined_alloc_df.groupby('Category').agg({
-                                'Allocated Amount': 'sum'
-                            }).reset_index()
-                            fig_pie = px.pie(
-                                agg_alloc,
-                                values="Allocated Amount",
-                                names="Category",
-                                hole=0.4
-                            )
-                        else:
-                            fig_pie = px.pie(
-                                combined_alloc_df,
-                                values="Allocated Amount",
-                                names="Category",
-                                hole=0.4
-                            )
-                        fig_pie.update_layout(height=350)
+                        st.subheader("Spending by Category")
+                        agg_alloc = combined_alloc_df.groupby('Category').agg({
+                            'Allocated Amount': 'sum',
+                            'Spent Amount': 'sum',
+                        }).reset_index()
+                        fig_pie = px.pie(
+                            agg_alloc,
+                            values="Spent Amount" if agg_alloc["Spent Amount"].sum() > 0 else "Allocated Amount",
+                            names="Category",
+                            hole=0.45
+                        )
+                        fig_pie.update_layout(height=340, margin=dict(t=20, b=20, l=10, r=10))
                         st.plotly_chart(fig_pie, use_container_width=True)
                     
                     with col2:
-                        st.subheader("Spent vs Allocated")
-                        # Aggregate by category if multi-period
-                        if len(selected_years) > 1 or len(selected_months) > 1:
-                            agg_alloc = combined_alloc_df.groupby('Category').agg({
-                                'Allocated Amount': 'sum',
-                                'Spent Amount': 'sum'
-                            }).reset_index()
-                            fig_bar = go.Figure()
-                            fig_bar.add_trace(go.Bar(
-                                name="Allocated",
-                                x=agg_alloc["Category"],
-                                y=agg_alloc["Allocated Amount"],
-                                marker_color='lightblue'
-                            ))
-                            fig_bar.add_trace(go.Bar(
-                                name="Spent",
-                                x=agg_alloc["Category"],
-                                y=agg_alloc["Spent Amount"],
-                                marker_color='coral'
-                            ))
-                        else:
-                            fig_bar = go.Figure()
-                            fig_bar.add_trace(go.Bar(
-                                name="Allocated",
-                                x=combined_alloc_df["Category"],
-                                y=combined_alloc_df["Allocated Amount"],
-                                marker_color='lightblue'
-                            ))
-                            fig_bar.add_trace(go.Bar(
-                                name="Spent",
-                                x=combined_alloc_df["Category"],
-                                y=combined_alloc_df["Spent Amount"],
-                                marker_color='coral'
-                            ))
-                        fig_bar.update_layout(barmode='group', height=350)
+                        st.subheader("Allocated vs. Spent")
+                        fig_bar = go.Figure()
+                        fig_bar.add_trace(go.Bar(
+                            name="Allocated",
+                            x=agg_alloc["Category"],
+                            y=agg_alloc["Allocated Amount"],
+                            marker_color='#38bdf8'
+                        ))
+                        fig_bar.add_trace(go.Bar(
+                            name="Spent",
+                            x=agg_alloc["Category"],
+                            y=agg_alloc["Spent Amount"],
+                            marker_color='#10b981'
+                        ))
+                        fig_bar.update_layout(barmode='group', height=340, margin=dict(t=20, b=20, l=10, r=10))
                         st.plotly_chart(fig_bar, use_container_width=True)
+
+                # Charts Row 2: Spending Velocity, Spend Type & Payment Mode, Top Subcategories
+                if not period_exp_df.empty:
+                    v1, v2 = st.columns([1.4, 1])
+                    with v1:
+                        st.subheader("Daily & Cumulative Spending Velocity")
+                        daily_df = period_exp_df.groupby(period_exp_df['date_parsed'].dt.strftime('%Y-%m-%d'))['amount'].sum().reset_index()
+                        daily_df.columns = ['Date', 'Daily']
+                        daily_df = daily_df.sort_values('Date')
+                        daily_df['Cumulative'] = daily_df['Daily'].cumsum()
+                        fig_vel = px.area(daily_df, x='Date', y='Cumulative', markers=True)
+                        fig_vel.update_layout(height=300, margin=dict(t=20, b=20, l=10, r=10))
+                        st.plotly_chart(fig_vel, use_container_width=True)
+                    with v2:
+                        st.subheader("Spend Type & Payment Modes")
+                        if 'spend_type' in period_exp_df.columns and period_exp_df['spend_type'].notna().any():
+                            st_df = period_exp_df.groupby(period_exp_df['spend_type'].fillna('Necessary'))['amount'].sum().reset_index()
+                            st_df.columns = ['Spend Type', 'Amount']
+                            fig_st = px.bar(st_df, x='Spend Type', y='Amount', color='Spend Type')
+                            fig_st.update_layout(height=150, showlegend=False, margin=dict(t=10, b=10, l=10, r=10))
+                            st.plotly_chart(fig_st, use_container_width=True)
+                        if 'payment_mode' in period_exp_df.columns and period_exp_df['payment_mode'].notna().any():
+                            pm_df = period_exp_df.groupby(period_exp_df['payment_mode'].fillna('UPI'))['amount'].sum().reset_index()
+                            pm_df.columns = ['Payment Mode', 'Amount']
+                            fig_pm = px.bar(pm_df, x='Amount', y='Payment Mode', orientation='h')
+                            fig_pm.update_layout(height=150, margin=dict(t=10, b=10, l=10, r=10))
+                            st.plotly_chart(fig_pm, use_container_width=True)
+
+                    if 'subcategory' in period_exp_df.columns and period_exp_df['subcategory'].notna().any():
+                        st.subheader("Top Subcategories")
+                        sub_df = period_exp_df.groupby(period_exp_df['subcategory'].fillna('Others'))['amount'].sum().reset_index()
+                        sub_df.columns = ['Subcategory', 'Amount']
+                        sub_df = sub_df.sort_values('Amount', ascending=False).head(10)
+                        fig_sub = px.bar(sub_df, x='Subcategory', y='Amount', color='Amount')
+                        fig_sub.update_layout(height=280, showlegend=False, margin=dict(t=15, b=20, l=10, r=10))
+                        st.plotly_chart(fig_sub, use_container_width=True)
                 
                 # Allocation status table
                 st.subheader(f"📋 Allocation Status")
@@ -2461,6 +2644,137 @@ def show_member_expense_tracking(user_id):
 
         st.divider()
         st.caption("💡 **Tip:** Balance = Allocations − Spent for each month.")
+
+    # TAB 6: Bank Balance
+    elif selected_tab == "🏦 Bank Balance":
+        st.header("🏦 Bank Balance")
+        st.caption("Year-wise cumulative bank balances (excluding Income-only bank accounts), Debt, and Ad-hoc adjustments")
+
+        cur_yr = datetime.now().year
+        if 'bank_bal_year' not in st.session_state:
+            st.session_state.bank_bal_year = cur_yr
+
+        summary = db.get_bank_balance_summary(user_id, st.session_state.bank_bal_year)
+        avail_years = summary.get("available_years") or [cur_yr]
+        if st.session_state.bank_bal_year not in avail_years:
+            avail_years = sorted(set(avail_years + [st.session_state.bank_bal_year]), reverse=True)
+
+        yr_col, _ = st.columns([1, 3])
+        with yr_col:
+            selected_bb_year = st.selectbox(
+                "📅 Select Year",
+                options=avail_years,
+                index=avail_years.index(st.session_state.bank_bal_year),
+                key="bb_year_select"
+            )
+        if selected_bb_year != st.session_state.bank_bal_year:
+            st.session_state.bank_bal_year = selected_bb_year
+            summary = db.get_bank_balance_summary(user_id, selected_bb_year)
+
+        rows = summary.get("rows", [])
+        adj_logs = summary.get("adjustments", [])
+
+        left_col, right_col = st.columns([2.2, 1])
+
+        with left_col:
+            st.subheader(f"Bank Balance Summary — {selected_bb_year}")
+            if not rows:
+                st.info("ℹ️ No active allocation or adjustment bank records for this year.")
+            else:
+                table_rows = []
+                for r in rows:
+                    table_rows.append({
+                        "Bank": r["bank_name"],
+                        "Bal Car Prev Yr": f"{config.CURRENCY_SYMBOL}{float(r['bal_car_prev_yr']):,.2f}",
+                        "Curr Yr Bal": f"{config.CURRENCY_SYMBOL}{float(r['curr_yr_bal']):,.2f}",
+                        "Debt": f"{config.CURRENCY_SYMBOL}{float(r['debt']):,.2f}",
+                        "Add Adhoc Amt": f"{config.CURRENCY_SYMBOL}{float(r['add_adhoc_amt']):,.2f}",
+                        "Adhoc Amt Sub": f"{config.CURRENCY_SYMBOL}{float(r['adhoc_amt_sub']):,.2f}",
+                    })
+                st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
+
+                st.divider()
+                st.markdown("**✏️ Record Debt / Ad-hoc Adjustment**")
+                adj_c1, adj_c2, adj_c3 = st.columns([1.4, 1.2, 1])
+                bank_choices = {r["bank_name"]: r["bank_id"] for r in rows}
+                with adj_c1:
+                    adj_bank_name = st.selectbox("Bank", options=list(bank_choices.keys()), key="bb_adj_bank")
+                with adj_c2:
+                    adj_type_label = st.selectbox(
+                        "Adjustment Type",
+                        options=["Debt", "Add Adhoc Amt", "Adhoc Amt Sub"],
+                        key="bb_adj_type"
+                    )
+                with adj_c3:
+                    adj_amt = st.number_input(f"Amount ({config.CURRENCY_SYMBOL})", min_value=0.0, step=100.0, key="bb_adj_amt")
+
+                if st.button("💾 Enter Adjustment & Reason", type="primary", key="bb_open_reason_btn"):
+                    if adj_amt <= 0:
+                        st.error("Please enter an amount greater than 0.")
+                    else:
+                        type_map = {
+                            "Debt": "DEBT",
+                            "Add Adhoc Amt": "ADHOC_ADD",
+                            "Adhoc Amt Sub": "ADHOC_SUB",
+                        }
+                        st.session_state.bb_pending_adj = {
+                            "bank_id": bank_choices[adj_bank_name],
+                            "bank_name": adj_bank_name,
+                            "adjustment_type": type_map[adj_type_label],
+                            "type_label": adj_type_label,
+                            "amount": float(adj_amt),
+                            "year": int(selected_bb_year),
+                        }
+
+                if st.session_state.get("bb_pending_adj"):
+                    p = st.session_state.bb_pending_adj
+                    @st.dialog("📝 Adjustment Reason Required")
+                    def _bb_reason_dialog():
+                        st.markdown(f"**Bank:** {p['bank_name']}  \n**Type:** {p['type_label']}  \n**Amount:** {config.CURRENCY_SYMBOL}{p['amount']:,.2f} ({p['year']})")
+                        reason_txt = st.text_area("Reason (Required)", placeholder="Explain why this adjustment is being recorded...", key="bb_reason_input")
+                        b1, b2 = st.columns(2)
+                        if b1.button("✅ Save Adjustment", key="bb_save_adj_btn", type="primary", use_container_width=True):
+                            if not reason_txt or not reason_txt.strip():
+                                st.error("Reason is required.")
+                            else:
+                                ok = db.add_bank_balance_adjustment(
+                                    user_id=user_id,
+                                    year=p["year"],
+                                    bank_id=p["bank_id"],
+                                    adjustment_type=p["adjustment_type"],
+                                    amount=p["amount"],
+                                    reason=reason_txt.strip(),
+                                )
+                                if ok:
+                                    st.session_state.bb_pending_adj = None
+                                    st.cache_data.clear()
+                                    st.rerun()
+                                else:
+                                    st.error("Failed to save adjustment.")
+                        if b2.button("Cancel", key="bb_cancel_adj_btn", use_container_width=True):
+                            st.session_state.bb_pending_adj = None
+                            st.rerun()
+                    _bb_reason_dialog()
+
+        with right_col:
+            st.subheader("📝 Adjustment Reasons")
+            if not adj_logs:
+                st.info("No adjustments recorded for this year.")
+            else:
+                badge_map = {
+                    "DEBT": "🔴 Debt",
+                    "ADHOC_ADD": "🟢 Ad-hoc Add",
+                    "ADHOC_SUB": "🟠 Ad-hoc Sub",
+                }
+                for log in adj_logs:
+                    badge = badge_map.get(log.get("adjustment_type"), log.get("adjustment_type", ""))
+                    created = str(log.get("created_at", ""))[:10]
+                    st.markdown(
+                        f"**{log.get('bank_name', '')}** · {badge}  \n"
+                        f"**{config.CURRENCY_SYMBOL}{float(log.get('amount', 0)):,.2f}** · {created}  \n"
+                        f"_{log.get('reason', '')}_"
+                    )
+                    st.divider()
 
 
 
@@ -3053,6 +3367,34 @@ def main():
         except Exception as e:
             st.error(f"⚠️ SplitEx failed to load: {str(e)}")
         return
+
+    # Ensure SplitEx auth state cannot leak back into Budget Tracker
+    for _sx_k in ("splitex_user", "splitex_token", "splitex_logged_in"):
+        st.session_state.pop(_sx_k, None)
+
+    # 5-minute inactivity auto-logout
+    if st.session_state.get("logged_in"):
+        now_ts = time.time()
+        last_ts = st.session_state.get("last_activity_ts", now_ts)
+        if now_ts - last_ts > 300:
+            for k in ("logged_in", "user", "api_token", "telegram_status", "telegram_deep_link", "last_activity_ts"):
+                if k == "logged_in":
+                    st.session_state[k] = False
+                else:
+                    st.session_state.pop(k, None)
+            st.warning("⏱️ Session timed out after 5 minutes of inactivity. Please log in again.")
+        else:
+            st.session_state.last_activity_ts = now_ts
+
+    # Top bar: Wallet branding + Light/Dark mode toggle
+    _tb_left, _tb_right = st.columns([5, 1])
+    with _tb_left:
+        st.markdown("#### 👛 Family Budget Tracker")
+    with _tb_right:
+        _theme_lbl = "☀️ Light" if st.session_state.get("ui_theme", "dark") == "dark" else "🌙 Dark"
+        if st.button(_theme_lbl, key="toggle_ui_theme", use_container_width=True):
+            st.session_state.ui_theme = "light" if st.session_state.get("ui_theme", "dark") == "dark" else "dark"
+            st.rerun()
 
     if not st.session_state.logged_in:
         show_login_page()

@@ -205,3 +205,6 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `multi_user_database.py`: `_init_subcategories_and_payment_details_seed()` creates and seeds `subcategories` (16 global defaults) and `user_payment_details` (email-keyed cards for `bossvino@gmail.com` and `padmapriyaaruna@gmail.com`); `_initialize_tables()` PostgreSQL fast-path checks both tables.
   - `GET /api/expenses/subcategories/{user_id}` delegates to `db.get_user_distinct_subcategories(user_id)`; `GET /api/expenses/payment-details/{user_id}` returns up to 100 user-scoped items from `db.get_user_distinct_payment_details(user_id, limit=100)`.
   - Updated `DEFAULT_SUBCATEGORIES` in `web-react/src/api/client.js`, `EXPENSE_SUBCATEGORIES` in `BudgetTrackerMobile/src/config.js`, and custom selection state in `web-react/src/components/BudgetDashboard.jsx`.
+- **Streamlit Web Portal Parity (`family_expense_tracker.py`):**
+  - Added Light/Dark theme toggle (`ui_theme`), `👛` page icon, `?tab=` query-param sync, 5-minute inactivity auto-logout, and SplitEx/Budget session isolation.
+  - Added Bank selectors in Income & Allocations, `@st.dialog` modals for Allocation Edit/Delete & Expense Delete, `Payment Details` / `Spend Type` expense filters, Plotly Review Analytics Board, and the `🏦 Bank Balance` tab.
