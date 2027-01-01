@@ -155,6 +155,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         setSaHouseholds(Array.isArray(rawHouseholds) ? rawHouseholds : []);
       } catch (e) {
         console.error(e);
+      notify(e?.response?.data?.detail || e?.message || 'Failed to load dashboard data', 'error');
       } finally {
         setLoading(false);
       }
@@ -164,10 +165,16 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
     setLoading(true);
     setBsError('');
     try {
+      let fetchErr = '';
+      const _captureErr = (err, fallback) => {
+        const msg = err?.response?.data?.detail || err?.message || 'Failed to load data';
+        if (!fetchErr) fetchErr = msg;
+        return { data: { data: fallback } };
+      };
       const [incR, allocR, expR, subR, pdR, bsR, bankR] = await Promise.all([
-        api.get(`/api/income/${user.id}`, { params: { year, month } }),
-        api.get(`/api/allocations/${user.id}`, { params: { year, month } }),
-        api.get(`/api/expenses/${user.id}`, { params: { year, month } }),
+        api.get(`/api/income/${user.id}`, { params: { year, month } }).catch((err) => _captureErr(err, [])),
+        api.get(`/api/allocations/${user.id}`, { params: { year, month } }).catch((err) => _captureErr(err, [])),
+        api.get(`/api/expenses/${user.id}`, { params: { year, month } }).catch((err) => _captureErr(err, [])),
         api.get(`/api/expenses/subcategories/${user.id}`).catch(() => ({ data: { data: DEFAULT_SUBCATEGORIES } })),
         api.get(`/api/expenses/payment-details/${user.id}`).catch(() => ({ data: { data: [] } })),
         api.get(`/api/balance-sheet/${user.id}`).catch((err) => {
@@ -176,6 +183,9 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         }),
         api.get('/api/banks').catch(() => ({ data: { data: [] } })),
       ]);
+      if (fetchErr) {
+        notify(`Could not load records: ${fetchErr}`, 'error');
+      }
 
       setBanks(Array.isArray(bankR.data?.data) ? bankR.data.data : []);
 
@@ -254,6 +264,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
       }
     } catch (e) {
       console.error(e);
+      notify(e?.response?.data?.detail || e?.message || 'Failed to load dashboard data', 'error');
     } finally {
       setLoading(false);
     }
