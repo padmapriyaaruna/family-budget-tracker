@@ -46,6 +46,7 @@ class MultiUserDB:
         """Initialize database connection"""
         self.use_postgres = USE_POSTGRES
         self._local = threading.local()
+        self._bank_schema_ready = False
 
         if USE_POSTGRES:
             self.db_path = None
@@ -240,6 +241,7 @@ class MultiUserDB:
                     and row['has_banks'] and row['has_bba'] and row['has_inc_bank'] and row['has_alloc_bank']
                     and row['has_subcategories'] and row['has_upd']
                 ):
+                    self._bank_schema_ready = True
                     return
             except Exception:
                 self.conn.rollback()
@@ -792,26 +794,14 @@ class MultiUserDB:
     
     def get_household_members(self, household_id):
         """Get all members of a household"""
-        try:
-            # Use appropriate parameter placeholder
-            param_placeholder = '%s' if self.use_postgres else '?'
-            query = f'''
-                SELECT id, email, full_name, role, relationship, is_active, 
-                       invite_token, invite_token IS NOT NULL as pending_invite
-                FROM users
-                WHERE household_id = {param_placeholder}
-                ORDER BY role DESC, full_name
-            '''
-            # Use engine for pandas queries if PostgreSQL
-            conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-            df = pd.read_sql_query(query, conn_to_use, params=(household_id,))
-            print(f"DEBUG: get_household_members returned {len(df)} rows for household {household_id}")
-            return df
-        except Exception as e:
-            print(f"Error fetching members: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return pd.DataFrame()
+        query = '''
+            SELECT id, email, full_name, role, relationship, is_active, 
+                   invite_token, invite_token IS NOT NULL as pending_invite
+            FROM users
+            WHERE household_id = ?
+            ORDER BY role DESC, full_name
+        '''
+        return self._read_df(query, params=(household_id,))
     
     def get_user_by_id(self, user_id):
         """Get user details by ID"""
@@ -1523,30 +1513,23 @@ class MultiUserDB:
     
     def get_allocations_with_ids(self, user_id, year=None, month=None):
         """Get all allocations with IDs for editing, optionally filtered by period"""
-        try:
-            if year and month:
-                query = 'SELECT id, category, year, month, allocated_amount, spent_amount, balance FROM allocations WHERE user_id = ? AND year = ? AND month = ? ORDER BY category'
-                params = (user_id, year, month)
-            else:
-                query = 'SELECT id, category, year, month, allocated_amount, spent_amount, balance FROM allocations WHERE user_id = ? ORDER BY category'
-                params = (user_id,)
-            
-            # Use engine for pandas queries if PostgreSQL
-            conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-            if self.use_postgres and self.engine:
-                query = query.replace('?', '%s')
-            df = pd.read_sql_query(query, conn_to_use, params=params)
-            return df
-        except Exception as e:
-            print(f"Error fetching allocations with IDs: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return pd.DataFrame(columns=["id", "category", "year", "month", "allocated_amount", "spent_amount", "balance"])
+        if year and month:
+            query = 'SELECT id, category, year, month, allocated_amount, spent_amount, balance FROM allocations WHERE user_id = ? AND year = ? AND month = ? ORDER BY category'
+            params = (user_id, year, month)
+        else:
+            query = 'SELECT id, category, year, month, allocated_amount, spent_amount, balance FROM allocations WHERE user_id = ? ORDER BY category'
+            params = (user_id,)
+        return self._read_df(
+            query,
+            params=params,
+            columns=["id", "category", "year", "month", "allocated_amount", "spent_amount", "balance"],
+        )
 
     
     def update_allocation(self, allocation_id, user_id, category, allocated_amount, year, month, bank_id=None, bank_name=None):
         """Update an allocation entry by ID with period and optional bank."""
         try:
+            self._ensure_connection()
             cursor = self.conn.cursor()
             
             # Get current spent amount
@@ -2642,6 +2625,7 @@ class MultiUserDB:
                 if 'spend_type' not in pe_cols:
                     cursor.execute("ALTER TABLE pending_expenses ADD COLUMN spend_type TEXT")
             self.conn.commit()
+            self._bank_schema_ready = True
         except Exception as e:
             print(f"⚠️ Telegram migration error: {str(e)}")
             self.conn.rollback()
@@ -2993,6 +2977,7 @@ class MultiUserDB:
                             )
 
             self.conn.commit()
+            self._bank_schema_ready = True
         except Exception as e:
             print(f"Error seeding subcategories/payment details: {str(e)}")
             try:
@@ -3336,7 +3321,9 @@ class MultiUserDB:
     # ==================== BANK MASTER & BANK BALANCE ====================
 
     def _init_bank_schema_and_seed(self):
-        """Ensure banks, bank_balance_adjustments, and bank columns exist and seed Indian banks."""
+        """Ensure banks, bank_balance_adjustments, and bank columns exist and seed Indian banks (runs once)."""
+        if getattr(self, "_bank_schema_ready", False):
+            return
         try:
             self._ensure_connection()
             cursor = self.conn.cursor()
@@ -3403,6 +3390,7 @@ class MultiUserDB:
                     existing.add(bname.lower())
 
             self.conn.commit()
+            self._bank_schema_ready = True
         except Exception as e:
             print(f"Error initializing bank schema: {str(e)}")
             try:
@@ -3414,6 +3402,7 @@ class MultiUserDB:
         """Return all banks ordered alphabetically."""
         try:
             self._init_bank_schema_and_seed()
+            self._ensure_connection()
             cursor = self.conn.cursor()
             self._execute(cursor, "SELECT id, name FROM banks ORDER BY LOWER(name) ASC")
             rows = cursor.fetchall()
