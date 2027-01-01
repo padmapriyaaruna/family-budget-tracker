@@ -282,6 +282,20 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
   useEffect(() => {
     loadAll();
+  }, [loadAll, activeTab]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadAll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
   }, [loadAll]);
 
   const handleAddIncome = async (e) => {
