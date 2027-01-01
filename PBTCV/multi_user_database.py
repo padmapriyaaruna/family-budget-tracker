@@ -93,22 +93,36 @@ class MultiUserDB:
         return conn
 
     def _read_df(self, query, params=None, columns=None, raise_on_error=False):
-        """Execute a read query into a DataFrame with 1-time retry on transient DB/SSL errors."""
-        sql = query.replace('?', '%s') if (self.use_postgres and self.engine) else query
+        """Execute a read query directly on the thread-local DB cursor with 1-time retry on transient DB/SSL errors."""
         last_err = None
         for attempt in range(2):
             try:
-                conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-                return pd.read_sql_query(sql, conn_to_use, params=params)
+                self._ensure_connection()
+                cursor = self.conn.cursor()
+                self._execute(cursor, query, params)
+                rows = cursor.fetchall()
+                if rows:
+                    return pd.DataFrame([dict(r) for r in rows])
+                col_names = columns or ([d[0] for d in cursor.description] if cursor.description else [])
+                return pd.DataFrame(columns=col_names)
             except Exception as e:
                 last_err = e
                 print(f"[DB_ERROR] _read_df attempt {attempt + 1} failed: {str(e)}")
-                if self.use_postgres and self.engine and attempt == 0:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                if self.use_postgres and attempt == 0:
                     try:
-                        self.engine.dispose()
+                        if getattr(self._local, "conn", None) is not None:
+                            self._local.conn.close()
                     except Exception:
                         pass
-                    continue
+                    try:
+                        self.conn = self._create_connection()
+                        continue
+                    except Exception:
+                        pass
                 break
         if raise_on_error and last_err is not None:
             raise last_err
