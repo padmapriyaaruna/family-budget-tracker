@@ -3066,13 +3066,6 @@ class MultiUserDB:
             for r in cursor.fetchall():
                 _add(r['name'] if isinstance(r, dict) else r[0])
 
-            self._execute(
-                cursor,
-                "SELECT DISTINCT subcategory FROM expenses WHERE subcategory IS NOT NULL AND TRIM(subcategory) != '' ORDER BY subcategory ASC",
-            )
-            for r in cursor.fetchall():
-                _add(r['subcategory'] if isinstance(r, dict) else r[0])
-
             return merged
         except Exception as e:
             print(f"Error getting distinct subcategories: {str(e)}")
@@ -3122,20 +3115,6 @@ class MultiUserDB:
                 email = (u_row['email'] if isinstance(u_row, dict) else u_row[0] or "").strip().lower()
                 for card in self.USER_SEED_PAYMENT_DETAILS.get(email, []):
                     _add(card)
-
-            # 3. User's own historical expense payment_details
-            self._execute(
-                cursor,
-                """SELECT payment_details
-                   FROM expenses
-                   WHERE user_id = ? AND payment_details IS NOT NULL AND TRIM(payment_details) != ''
-                   GROUP BY payment_details
-                   ORDER BY MAX(id) DESC
-                   LIMIT ?""",
-                (user_id, limit),
-            )
-            for r in cursor.fetchall():
-                _add(r['payment_details'] if isinstance(r, dict) else r[0])
 
             return merged[:limit] if limit else merged
         except Exception as e:

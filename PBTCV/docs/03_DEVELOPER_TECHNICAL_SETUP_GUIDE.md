@@ -200,7 +200,7 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **Mobile & Telegram Bank Sync:**
   - `BudgetTrackerMobile/src/services/api.js`: Added `getBanks`, `createBank`, `getBankBalance`, `addBankAdjustment`.
   - `BudgetTrackerMobile/src/components/BankPickerModal.js`, `BudgetTrackerMobile/src/screens/BankBalanceScreen.js`, `AddIncomeScreen.js`, `AddAllocationScreen.js`, `DashboardScreen.js`, `App.js`.
-  - `telegram_service.py`: `SUBCATEGORY_OPTIONS` and `_build_subcategory_options()` use the 16 global subcategories + custom entries across all users; `_get_payment_detail_options(db, user_id, limit=25)` returns strictly user-specific payment details (Allocation banks + user cards + history).
+  - `telegram_service.py`: `SUBCATEGORY_OPTIONS` and `_build_subcategory_options()` use the 16 global subcategories + custom entries from `subcategories`; `_get_payment_detail_options(db, user_id, limit=25)` returns strictly user-specific payment details (Allocation banks + `user_payment_details`).
 - **Pre-filled Subcategories & User-Specific Payment Details:**
   - `multi_user_database.py`: `_init_subcategories_and_payment_details_seed()` creates and seeds `subcategories` (16 global defaults) and `user_payment_details` (email-keyed cards for `bossvino@gmail.com` and `padmapriyaaruna@gmail.com`); `_initialize_tables()` PostgreSQL fast-path checks both tables.
   - `GET /api/expenses/subcategories/{user_id}` delegates to `db.get_user_distinct_subcategories(user_id)`; `GET /api/expenses/payment-details/{user_id}` returns up to 100 user-scoped items from `db.get_user_distinct_payment_details(user_id, limit=100)`.
