@@ -208,3 +208,6 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
 - **Streamlit Web Portal Parity (`family_expense_tracker.py`):**
   - Added Light/Dark theme toggle (`ui_theme`), `👛` page icon, `?tab=` query-param sync, 5-minute inactivity auto-logout, and SplitEx/Budget session isolation.
   - Added Bank selectors in Income & Allocations, `@st.dialog` modals for Allocation Edit/Delete & Expense Delete, `Payment Details` / `Spend Type` expense filters, Plotly Review Analytics Board, and the `🏦 Bank Balance` tab.
+- **Reliability & Error-State Hardening (`web-react/`, `BudgetTrackerMobile/`, `api.py`):**
+  - `BudgetDashboard.jsx` tracks `loadError`, preserves existing data on failed refreshes, and renders a prominent Retry banner instead of showing `"No data entered"` on API/network errors.
+  - `BudgetTrackerMobile/src/services/api.js` (`timeout: 25000`), `App.js` (`setAuthExpiredHandler`), `DashboardScreen.js` (Retry + Sign Out controls), and `BankPickerModal.js` (self-fetching + fallback Indian banks) prevent infinite `"Loading..."` states and empty bank lists.

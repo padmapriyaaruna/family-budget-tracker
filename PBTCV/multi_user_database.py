@@ -12,7 +12,7 @@ from psycopg2.extras import RealDictCursor
 import pandas as pd
 from datetime import datetime
 from sqlalchemy import create_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import QueuePool
 
 # Check if we should use PostgreSQL
 DATABASE_URL = os.getenv('DATABASE_URL')
@@ -52,13 +52,18 @@ class MultiUserDB:
             self.conn = self._create_connection()
             print("✅ Connected to PostgreSQL")
 
-            # SQLAlchemy engine for pandas queries (fixes connection issues)
+            # SQLAlchemy QueuePool with pre_ping + recycle prevents Neon idle SSL drops
             self.engine = create_engine(
                 SA_DATABASE_URL,
-                poolclass=NullPool,  # No pooling for serverless
-                connect_args={"sslmode": "require"}
+                poolclass=QueuePool,
+                pool_size=5,
+                max_overflow=10,
+                pool_pre_ping=True,
+                pool_recycle=240,
+                pool_timeout=15,
+                connect_args={"sslmode": "require", "connect_timeout": 10},
             )
-            print("✅ SQLAlchemy engine created for pandas queries")
+            print("✅ SQLAlchemy QueuePool engine created for pandas queries")
         else:
             if db_path is None:
                 db_path = "/data/family_budget.db" if os.path.exists("/data") else os.path.join(os.path.dirname(__file__), "family_budget.db")
@@ -72,12 +77,42 @@ class MultiUserDB:
     def _create_connection(self):
         """Create a new DB connection for the current thread."""
         if self.use_postgres:
-            conn = psycopg2.connect(PG_CONN_URL, cursor_factory=RealDictCursor, connect_timeout=10)
+            conn = psycopg2.connect(
+                PG_CONN_URL,
+                cursor_factory=RealDictCursor,
+                connect_timeout=10,
+                keepalives=1,
+                keepalives_idle=30,
+                keepalives_interval=10,
+                keepalives_count=5,
+            )
             conn.autocommit = False
             return conn
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def _read_df(self, query, params=None, columns=None, raise_on_error=False):
+        """Execute a read query into a DataFrame with 1-time retry on transient DB/SSL errors."""
+        sql = query.replace('?', '%s') if (self.use_postgres and self.engine) else query
+        last_err = None
+        for attempt in range(2):
+            try:
+                conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
+                return pd.read_sql_query(sql, conn_to_use, params=params)
+            except Exception as e:
+                last_err = e
+                print(f"[DB_ERROR] _read_df attempt {attempt + 1} failed: {str(e)}")
+                if self.use_postgres and self.engine and attempt == 0:
+                    try:
+                        self.engine.dispose()
+                    except Exception:
+                        pass
+                    continue
+                break
+        if raise_on_error and last_err is not None:
+            raise last_err
+        return pd.DataFrame(columns=columns or [])
 
     @property
     def conn(self):
@@ -1179,39 +1214,15 @@ class MultiUserDB:
             self.conn.rollback()
             return False
     
-    def get_all_income(self, user_id):
+    def get_all_income(self, user_id, raise_on_error=False):
         """Get all income entries for a user"""
-        try:
-            query = 'SELECT date as "Date", source as "Source", amount as "Amount" FROM income WHERE user_id = ? ORDER BY date DESC'
-            # Use engine for pandas queries if PostgreSQL
-            conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-            if self.use_postgres and self.engine:
-                # For PostgreSQL, replace ? with parameter placeholder
-                query = 'SELECT date as "Date", source as "Source", amount as "Amount" FROM income WHERE user_id = %s ORDER BY date DESC'
-            df = pd.read_sql_query(query, conn_to_use, params=(user_id,))
-            return df
-        except Exception as e:
-            print(f"Error fetching income: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return pd.DataFrame(columns=["Date", "Source", "Amount"])
-    
-    def get_income_with_ids(self, user_id):
+        query = 'SELECT date as "Date", source as "Source", amount as "Amount" FROM income WHERE user_id = ? ORDER BY date DESC'
+        return self._read_df(query, params=(user_id,), columns=["Date", "Source", "Amount"], raise_on_error=raise_on_error)
+
+    def get_income_with_ids(self, user_id, raise_on_error=False):
         """Get all income entries with IDs for editing"""
-        try:
-            query = 'SELECT id, date, source, amount, bank_id, bank_name FROM income WHERE user_id = ? ORDER BY date DESC'
-            # Use engine for pandas queries if PostgreSQL
-            conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-            if self.use_postgres and self.engine:
-                # For PostgreSQL, replace ? with parameter placeholder
-                query = 'SELECT id, date, source, amount, bank_id, bank_name FROM income WHERE user_id = %s ORDER BY date DESC'
-            df = pd.read_sql_query(query, conn_to_use, params=(user_id,))
-            return df
-        except Exception as e:
-            print(f"Error fetching income with IDs: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return pd.DataFrame(columns=["id", "date", "source", "amount", "bank_id", "bank_name"])
+        query = 'SELECT id, date, source, amount, bank_id, bank_name FROM income WHERE user_id = ? ORDER BY date DESC'
+        return self._read_df(query, params=(user_id,), columns=["id", "date", "source", "amount", "bank_id", "bank_name"], raise_on_error=raise_on_error)
 
     
     def update_income(self, income_id, user_id, date, source, amount):
@@ -1277,63 +1288,57 @@ class MultiUserDB:
             self.conn.rollback()
             return False
     
-    def get_all_allocations(self, user_id, year=None, month=None):
+    def get_all_allocations(self, user_id, year=None, month=None, raise_on_error=False):
         """Get all allocations for a user with live spent amounts computed from expenses for each period"""
-        try:
-            if year and month:
-                query = '''
-                    SELECT 
-                        a.id,
-                        a.category as "Category", 
-                        a.allocated_amount as "Allocated Amount", 
-                        COALESCE(SUM(e.amount), 0) as "Spent Amount", 
-                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance",
-                        a.bank_id,
-                        a.bank_name
-                    FROM allocations a
-                    LEFT JOIN expenses e
-                        ON e.user_id = a.user_id
-                        AND e.category = a.category
-                        AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
-                        AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
-                    WHERE a.user_id = ? AND a.year = ? AND a.month = ?
-                    GROUP BY a.id, a.category, a.allocated_amount, a.bank_id, a.bank_name
-                    ORDER BY a.category
-                '''
-                params = (user_id, year, month)
-            else:
-                query = '''
-                    SELECT 
-                        a.id,
-                        a.category as "Category", 
-                        a.allocated_amount as "Allocated Amount", 
-                        COALESCE(SUM(e.amount), 0) as "Spent Amount", 
-                        (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance",
-                        a.bank_id,
-                        a.bank_name
-                    FROM allocations a
-                    LEFT JOIN expenses e
-                        ON e.user_id = a.user_id
-                        AND e.category = a.category
-                        AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
-                        AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
-                    WHERE a.user_id = ?
-                    GROUP BY a.id, a.category, a.allocated_amount, a.bank_id, a.bank_name
-                    ORDER BY a.category
-                '''
-                params = (user_id,)
-            
-            # Use engine for pandas queries if PostgreSQL
-            conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-            if self.use_postgres and self.engine:
-                query = query.replace('?', '%s')
-            df = pd.read_sql_query(query, conn_to_use, params=params)
-            return df
-        except Exception as e:
-            print(f"Error fetching allocations: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return pd.DataFrame(columns=["Category", "Allocated Amount", "Spent Amount", "Balance"])
+        if year and month:
+            query = '''
+                SELECT 
+                    a.id,
+                    a.category as "Category", 
+                    a.allocated_amount as "Allocated Amount", 
+                    COALESCE(SUM(e.amount), 0) as "Spent Amount", 
+                    (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance",
+                    a.bank_id,
+                    a.bank_name
+                FROM allocations a
+                LEFT JOIN expenses e
+                    ON e.user_id = a.user_id
+                    AND e.category = a.category
+                    AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
+                    AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
+                WHERE a.user_id = ? AND a.year = ? AND a.month = ?
+                GROUP BY a.id, a.category, a.allocated_amount, a.bank_id, a.bank_name
+                ORDER BY a.category
+            '''
+            params = (user_id, year, month)
+        else:
+            query = '''
+                SELECT 
+                    a.id,
+                    a.category as "Category", 
+                    a.allocated_amount as "Allocated Amount", 
+                    COALESCE(SUM(e.amount), 0) as "Spent Amount", 
+                    (a.allocated_amount - COALESCE(SUM(e.amount), 0)) as "Balance",
+                    a.bank_id,
+                    a.bank_name
+                FROM allocations a
+                LEFT JOIN expenses e
+                    ON e.user_id = a.user_id
+                    AND e.category = a.category
+                    AND CAST(SUBSTR(e.date, 1, 4) AS INTEGER) = a.year
+                    AND CAST(SUBSTR(e.date, 6, 2) AS INTEGER) = a.month
+                WHERE a.user_id = ?
+                GROUP BY a.id, a.category, a.allocated_amount, a.bank_id, a.bank_name
+                ORDER BY a.category
+            '''
+            params = (user_id,)
+
+        return self._read_df(
+            query,
+            params=params,
+            columns=["Category", "Allocated Amount", "Spent Amount", "Balance"],
+            raise_on_error=raise_on_error,
+        )
 
     def recalculate_allocation_spent(self, user_id, category, year, month):
         """Recalculate spent_amount and balance for a single (user_id, category, year, month) from expenses"""
@@ -1660,35 +1665,29 @@ class MultiUserDB:
             self.conn.rollback()
             return False
     
-    def get_all_expenses(self, user_id):
+    def get_all_expenses(self, user_id, raise_on_error=False):
         """Get all expenses for a user"""
-        try:
-            query = '''
-                SELECT 
-                    id,
-                    date as "Date", 
-                    category as "Category",
-                    subcategory as "Subcategory",
-                    amount as "Amount", 
-                    comment as "Comment",
-                    payment_mode as "Payment_Mode",
-                    payment_details as "Payment_Details",
-                    spend_type as "Spend_Type"
-                FROM expenses 
-                WHERE user_id = ?
-                ORDER BY date DESC
-            '''
-            # Use engine for pandas queries if PostgreSQL
-            conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-            if self.use_postgres and self.engine:
-                query = query.replace('?', '%s')
-            df = pd.read_sql_query(query, conn_to_use, params=(user_id,))
-            return df
-        except Exception as e:
-            print(f"Error fetching expenses: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return pd.DataFrame(columns=["id", "Date", "Category", "Subcategory", "Amount", "Comment", "Payment_Mode", "Payment_Details", "Spend_Type"])
+        query = '''
+            SELECT 
+                id,
+                date as "Date", 
+                category as "Category",
+                subcategory as "Subcategory",
+                amount as "Amount", 
+                comment as "Comment",
+                payment_mode as "Payment_Mode",
+                payment_details as "Payment_Details",
+                spend_type as "Spend_Type"
+            FROM expenses 
+            WHERE user_id = ?
+            ORDER BY date DESC
+        '''
+        return self._read_df(
+            query,
+            params=(user_id,),
+            columns=["id", "Date", "Category", "Subcategory", "Amount", "Comment", "Payment_Mode", "Payment_Details", "Spend_Type"],
+            raise_on_error=raise_on_error,
+        )
     
     def get_total_expenses(self, user_id):
         """Calculate total expenses for a user"""
@@ -1720,22 +1719,15 @@ class MultiUserDB:
             print(f"Error fetching expenses by category: {str(e)}")
             return pd.DataFrame(columns=["Date", "Category", "Amount", "Comment"])
     
-    def get_expenses_with_ids(self, user_id):
+    def get_expenses_with_ids(self, user_id, raise_on_error=False):
         """Get all expenses with IDs for editing"""
-        try:
-            query = 'SELECT id, date, category, amount, subcategory, comment, payment_mode, payment_details, spend_type FROM expenses WHERE user_id = ? ORDER BY date DESC'
-            # Use engine for pandas queries if PostgreSQL
-            conn_to_use = self.engine if (self.use_postgres and self.engine) else self.conn
-            if self.use_postgres and self.engine:
-                # For PostgreSQL, replace ? with parameter placeholder
-                query = 'SELECT id, date, category, amount, subcategory, comment, payment_mode, payment_details, spend_type FROM expenses WHERE user_id = %s ORDER BY date DESC'
-            df = pd.read_sql_query(query, conn_to_use, params=(user_id,))
-            return df
-        except Exception as e:
-            print(f"Error fetching expenses with IDs: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return pd.DataFrame(columns=["id", "date", "category", "amount", "subcategory", "comment", "payment_mode", "payment_details", "spend_type"])
+        query = 'SELECT id, date, category, amount, subcategory, comment, payment_mode, payment_details, spend_type FROM expenses WHERE user_id = ? ORDER BY date DESC'
+        return self._read_df(
+            query,
+            params=(user_id,),
+            columns=["id", "date", "category", "amount", "subcategory", "comment", "payment_mode", "payment_details", "spend_type"],
+            raise_on_error=raise_on_error,
+        )
 
     
     def update_expense(self, expense_id, user_id, date, category, amount, old_category, old_amount, comment, subcategory=None, old_date=None, payment_mode=None, payment_details=None, spend_type=None):

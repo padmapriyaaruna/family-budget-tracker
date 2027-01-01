@@ -1036,7 +1036,11 @@ def get_dashboard(
             category_spent[cat] = float(_val(r, "total", 2) or 0.0)
 
     # Get allocations (returns list of dicts)
-    allocations_result = db.get_all_allocations(user_id, year, month)
+    try:
+        allocations_result = db.get_all_allocations(user_id, year, month, raise_on_error=True)
+    except Exception as e:
+        print(f"[API_ERROR] GET /api/allocations/{user_id}: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {str(e)}")
     if hasattr(allocations_result, 'to_dict'):
         allocations_list = allocations_result.to_dict('records') if not allocations_result.empty else []
     else:
@@ -1096,7 +1100,11 @@ def get_income(
     """
     Get income records for a user
     """
-    income_result = db.get_income_with_ids(user_id)
+    try:
+        income_result = db.get_income_with_ids(user_id, raise_on_error=True)
+    except Exception as e:
+        print(f"[API_ERROR] GET /api/income/{user_id}: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {str(e)}")
     
     if hasattr(income_result, 'to_dict'):
         income = income_result.to_dict('records') if not income_result.empty else []
@@ -1349,7 +1357,11 @@ def get_allocations(
     """
     Get allocations for a user
     """
-    allocations_result = db.get_all_allocations(user_id, year, month)
+    try:
+        allocations_result = db.get_all_allocations(user_id, year, month, raise_on_error=True)
+    except Exception as e:
+        print(f"[API_ERROR] GET /api/allocations/{user_id}: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {str(e)}")
     
     # Convert DataFrame to list of dicts if needed
     if hasattr(allocations_result, 'to_dict'):
@@ -1514,7 +1526,11 @@ def get_expenses(
     """
     Get expenses for a user
     """
-    expenses_result = db.get_all_expenses(user_id)
+    try:
+        expenses_result = db.get_all_expenses(user_id, raise_on_error=True)
+    except Exception as e:
+        print(f"[API_ERROR] GET /api/expenses/{user_id}: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {str(e)}")
     
     # Convert DataFrame to list of dicts if needed (replace NaN/NaT with None for JSON safety)
     if hasattr(expenses_result, 'to_dict'):

@@ -83,6 +83,7 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
   const [pdOptions, setPdOptions] = useState([CUSTOM_PD]);
   const [balanceSheet, setBalanceSheet] = useState({ is_admin: isAdmin, members: [] });
   const [bsError, setBsError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(false);
 
   // Forms
@@ -164,17 +165,19 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
 
     setLoading(true);
     setBsError('');
+    setLoadError('');
     try {
       let fetchErr = '';
-      const _captureErr = (err, fallback) => {
+      const _captureErr = (label, err) => {
         const msg = err?.response?.data?.detail || err?.message || 'Failed to load data';
-        if (!fetchErr) fetchErr = msg;
-        return { data: { data: fallback } };
+        console.error(`[FamiFi Web] ${label} fetch failed:`, err?.response?.status, msg);
+        if (!fetchErr) fetchErr = `${label}: ${msg}`;
+        return { _failed: true };
       };
       const [incR, allocR, expR, subR, pdR, bsR, bankR] = await Promise.all([
-        api.get(`/api/income/${user.id}`, { params: { year, month } }).catch((err) => _captureErr(err, [])),
-        api.get(`/api/allocations/${user.id}`, { params: { year, month } }).catch((err) => _captureErr(err, [])),
-        api.get(`/api/expenses/${user.id}`, { params: { year, month } }).catch((err) => _captureErr(err, [])),
+        api.get(`/api/income/${user.id}`, { params: { year, month } }).catch((err) => _captureErr('Income', err)),
+        api.get(`/api/allocations/${user.id}`, { params: { year, month } }).catch((err) => _captureErr('Allocations', err)),
+        api.get(`/api/expenses/${user.id}`, { params: { year, month } }).catch((err) => _captureErr('Expenses', err)),
         api.get(`/api/expenses/subcategories/${user.id}`).catch(() => ({ data: { data: DEFAULT_SUBCATEGORIES } })),
         api.get(`/api/expenses/payment-details/${user.id}`).catch(() => ({ data: { data: [] } })),
         api.get(`/api/balance-sheet/${user.id}`).catch((err) => {
@@ -184,18 +187,25 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         api.get('/api/banks').catch(() => ({ data: { data: [] } })),
       ]);
       if (fetchErr) {
+        setLoadError(fetchErr);
         notify(`Could not load records: ${fetchErr}`, 'error');
       }
 
       setBanks(Array.isArray(bankR.data?.data) ? bankR.data.data : []);
 
-      setIncomes(incR.data?.data || []);
-      const allocList = allocR.data?.data || [];
-      setAllocations(allocList);
-      if (allocList.length > 0 && !expCat) {
-        setExpCat(allocList[0].Category || allocList[0].category || '');
+      if (!incR._failed) {
+        setIncomes(incR.data?.data || []);
       }
-      setExpenses(expR.data?.data || []);
+      const allocList = !allocR._failed ? (allocR.data?.data || []) : allocations;
+      if (!allocR._failed) {
+        setAllocations(allocList);
+        if (allocList.length > 0 && !expCat) {
+          setExpCat(allocList[0].Category || allocList[0].category || '');
+        }
+      }
+      if (!expR._failed) {
+        setExpenses(expR.data?.data || []);
+      }
 
       const subs = subR.data?.data || DEFAULT_SUBCATEGORIES;
       setSubcatOptions([...subs, CUSTOM_SUBCAT]);
@@ -780,6 +790,21 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
         )}
 
         <div key={activeTab} className="tab-stage-enter">
+
+        {loadError && (
+          <div className="mb-4 p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm font-semibold text-rose-400">
+              ⚠️ Unable to fetch latest data from server ({loadError}). Please retry.
+            </div>
+            <button
+              type="button"
+              onClick={loadAll}
+              className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+            >
+              Retry Now
+            </button>
+          </div>
+        )}
 
         {/* SUPERADMIN TAB */}
         {isSuperAdmin && (
