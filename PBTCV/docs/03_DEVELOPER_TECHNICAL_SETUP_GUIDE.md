@@ -201,3 +201,7 @@ curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"
   - `BudgetTrackerMobile/src/services/api.js`: Added `getBanks`, `createBank`, `getBankBalance`, `addBankAdjustment`.
   - `BudgetTrackerMobile/src/components/BankPickerModal.js`, `BudgetTrackerMobile/src/screens/BankBalanceScreen.js`, `AddIncomeScreen.js`, `AddAllocationScreen.js`, `DashboardScreen.js`, `App.js`.
   - `telegram_service.py`: `_get_payment_detail_options(db, user_id)` merges `get_user_distinct_payment_details` with `db.get_banks()` for `payment_details` selection during expense entry.
+- **Pre-filled Subcategories & User-Specific Payment Details:**
+  - `multi_user_database.py`: `_init_subcategories_and_payment_details_seed()` creates and seeds `subcategories` (16 global defaults) and `user_payment_details` (email-keyed cards for `bossvino@gmail.com` and `padmapriyaaruna@gmail.com`); `_initialize_tables()` PostgreSQL fast-path checks both tables.
+  - `GET /api/expenses/subcategories/{user_id}` delegates to `db.get_user_distinct_subcategories(user_id)`; `GET /api/expenses/payment-details/{user_id}` returns up to 100 user-scoped items from `db.get_user_distinct_payment_details(user_id, limit=100)`.
+  - Updated `DEFAULT_SUBCATEGORIES` in `web-react/src/api/client.js`, `EXPENSE_SUBCATEGORIES` in `BudgetTrackerMobile/src/config.js`, and custom selection state in `web-react/src/components/BudgetDashboard.jsx`.

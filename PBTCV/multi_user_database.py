@@ -149,12 +149,15 @@ class MultiUserDB:
                         EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'banks') AS has_banks,
                         EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'bank_balance_adjustments') AS has_bba,
                         EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'income' AND column_name = 'bank_id') AS has_inc_bank,
-                        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'allocations' AND column_name = 'bank_id') AS has_alloc_bank
+                        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'allocations' AND column_name = 'bank_id') AS has_alloc_bank,
+                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'subcategories') AS has_subcategories,
+                        EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'user_payment_details') AS has_upd
                 """)
                 row = cursor.fetchone()
                 if (
                     row and row['has_exp'] and row['has_pe'] and row['has_ms'] and row['has_tlt']
                     and row['has_banks'] and row['has_bba'] and row['has_inc_bank'] and row['has_alloc_bank']
+                    and row['has_subcategories'] and row['has_upd']
                 ):
                     return
             except Exception:
@@ -299,6 +302,9 @@ class MultiUserDB:
 
         # Run migration to create/seed banks & bank balance adjustments
         self._init_bank_schema_and_seed()
+
+        # Run migration to create/seed global subcategories & user-specific payment details
+        self._init_subcategories_and_payment_details_seed()
 
         # Create super admin if it doesn't exist
         self._create_super_admin()
@@ -1771,14 +1777,11 @@ class MultiUserDB:
                         (new_new_spent, new_new_balance, user_id, category, new_year, new_month)
                     )
             
-            # Update expense
-            print(f"DB: d={date} c={category} a={amount} cm={comment} s={subcategory} pm={payment_mode} pd={payment_details} st={spend_type} eid={expense_id} uid={user_id}")
-            self._execute(cursor,
-                'UPDATE expenses SET date = ?, category = ?, amount = ?, comment = ?, subcategory = ?, payment_mode = ?, payment_details = ?, spend_type = ? WHERE id = ? AND user_id = ?',
-                (date, category, float(amount), comment, subcategory, payment_mode, payment_details, spend_type, expense_id, user_id)
-            )
-            
             self.conn.commit()
+            if subcategory and str(subcategory).strip():
+                self.ensure_global_subcategory(str(subcategory).strip(), user_id)
+            if payment_details and str(payment_details).strip():
+                self.ensure_user_payment_detail(user_id, str(payment_details).strip())
             return True
         except Exception as e:
             print(f"Error updating expense: {str(e)}")
@@ -2122,6 +2125,10 @@ class MultiUserDB:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (user_id, date, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details, spend_type))
             self.conn.commit()
+            if subcategory and str(subcategory).strip():
+                self.ensure_global_subcategory(str(subcategory).strip(), user_id)
+            if payment_details and str(payment_details).strip():
+                self.ensure_user_payment_detail(user_id, str(payment_details).strip())
             self.recalculate_allocation_spent(user_id, category, year, month)
             return True
         except Exception as e:
@@ -2869,27 +2876,254 @@ class MultiUserDB:
             print(f"Error getting distinct categories: {str(e)}")
             return []
 
-    def get_user_distinct_subcategories(self, user_id):
-        """Return distinct existing subcategories from expenses for a user"""
+    DEFAULT_SUBCATEGORIES = [
+        "Investment",
+        "School Fee",
+        "Rent",
+        "Maintenance",
+        "Grocery - Online",
+        "Grocery - Offline",
+        "Food - Online",
+        "Food - Offline",
+        "Shopping - Online",
+        "Shopping - Offline",
+        "Mobile",
+        "OTT",
+        "Electricity",
+        "Internet",
+        "Others",
+        "Miscalaneous",
+    ]
+
+    USER_SEED_PAYMENT_DETAILS = {
+        "bossvino@gmail.com": [
+            "Axis Bank Rewards",
+            "Axis Bank Cashback",
+            "Flipkart Axis Bank",
+            "ICICI Bank Coral",
+            "CUB RuPay Platinum",
+            "Paytm SBI",
+            "Swiggy HDFC Bank",
+            "Uni YES Bank",
+            "Kotak Air+",
+            "Standard Chartered Manhattan",
+        ],
+        "padmapriyaaruna@gmail.com": [
+            "HDFC - Millenia",
+            "HDFC - Tata Neu",
+        ],
+    }
+
+    def _init_subcategories_and_payment_details_seed(self):
+        """Create and seed global subcategories and user-specific payment details tables."""
+        try:
+            cursor = self.conn.cursor()
+            id_type = "SERIAL PRIMARY KEY" if self.use_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS subcategories (
+                    id {id_type},
+                    name TEXT NOT NULL,
+                    created_by_user_id INTEGER,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_subcategories_name_lower ON subcategories (LOWER(name))"
+            )
+
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS user_payment_details (
+                    id {id_type},
+                    user_id INTEGER NOT NULL,
+                    detail_name TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_user_payment_details_uid_lower ON user_payment_details (user_id, LOWER(detail_name))"
+            )
+
+            for sub_name in self.DEFAULT_SUBCATEGORIES:
+                self._execute(
+                    cursor,
+                    "SELECT id FROM subcategories WHERE LOWER(name) = LOWER(?)",
+                    (sub_name,),
+                )
+                if not cursor.fetchone():
+                    self._execute(
+                        cursor,
+                        "INSERT INTO subcategories (name, created_by_user_id) VALUES (?, NULL)",
+                        (sub_name,),
+                    )
+
+            for email, cards in self.USER_SEED_PAYMENT_DETAILS.items():
+                self._execute(
+                    cursor,
+                    "SELECT id FROM users WHERE LOWER(email) = LOWER(?)",
+                    (email,),
+                )
+                u_row = cursor.fetchone()
+                if u_row:
+                    uid = u_row['id'] if isinstance(u_row, dict) else u_row[0]
+                    for card in cards:
+                        self._execute(
+                            cursor,
+                            "SELECT id FROM user_payment_details WHERE user_id = ? AND LOWER(detail_name) = LOWER(?)",
+                            (uid, card),
+                        )
+                        if not cursor.fetchone():
+                            self._execute(
+                                cursor,
+                                "INSERT INTO user_payment_details (user_id, detail_name) VALUES (?, ?)",
+                                (uid, card),
+                            )
+
+            self.conn.commit()
+        except Exception as e:
+            print(f"Error seeding subcategories/payment details: {str(e)}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+
+    def ensure_global_subcategory(self, name, user_id=None):
+        """Persist a custom subcategory globally so all users see it."""
+        cleaned = (name or "").strip()
+        if not cleaned:
+            return False
         try:
             self._ensure_connection()
             cursor = self.conn.cursor()
             self._execute(
                 cursor,
-                "SELECT DISTINCT subcategory FROM expenses WHERE user_id = ? AND subcategory IS NOT NULL AND TRIM(subcategory) != '' ORDER BY subcategory ASC",
-                (user_id,)
+                "SELECT id FROM subcategories WHERE LOWER(name) = LOWER(?)",
+                (cleaned,),
             )
-            rows = cursor.fetchall()
-            return [r['subcategory'] if isinstance(r, dict) else r[0] for r in rows]
+            if not cursor.fetchone():
+                self._execute(
+                    cursor,
+                    "INSERT INTO subcategories (name, created_by_user_id) VALUES (?, ?)",
+                    (cleaned, user_id),
+                )
+                self.conn.commit()
+            return True
         except Exception as e:
-            print(f"Error getting distinct subcategories: {str(e)}")
-            return []
+            print(f"Error ensuring global subcategory: {str(e)}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            return False
 
-    def get_user_distinct_payment_details(self, user_id, limit=8):
-        """Return distinct recent payment_details from expenses for a user"""
+    def ensure_user_payment_detail(self, user_id, detail_name):
+        """Persist a custom payment detail for the given user only."""
+        cleaned = (detail_name or "").strip()
+        if not cleaned or not user_id:
+            return False
         try:
             self._ensure_connection()
             cursor = self.conn.cursor()
+            self._execute(
+                cursor,
+                "SELECT id FROM user_payment_details WHERE user_id = ? AND LOWER(detail_name) = LOWER(?)",
+                (user_id, cleaned),
+            )
+            if not cursor.fetchone():
+                self._execute(
+                    cursor,
+                    "INSERT INTO user_payment_details (user_id, detail_name) VALUES (?, ?)",
+                    (user_id, cleaned),
+                )
+                self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error ensuring user payment detail: {str(e)}")
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            return False
+
+    def get_user_distinct_subcategories(self, user_id):
+        """Return global subcategories (pre-seeded + custom added by any user)."""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            seen = set()
+            merged = []
+
+            def _add(val):
+                c = (val or "").strip()
+                if c and c.lower() not in seen:
+                    seen.add(c.lower())
+                    merged.append(c)
+
+            for d in self.DEFAULT_SUBCATEGORIES:
+                _add(d)
+
+            self._execute(cursor, "SELECT name FROM subcategories ORDER BY id ASC")
+            for r in cursor.fetchall():
+                _add(r['name'] if isinstance(r, dict) else r[0])
+
+            self._execute(
+                cursor,
+                "SELECT DISTINCT subcategory FROM expenses WHERE subcategory IS NOT NULL AND TRIM(subcategory) != '' ORDER BY subcategory ASC",
+            )
+            for r in cursor.fetchall():
+                _add(r['subcategory'] if isinstance(r, dict) else r[0])
+
+            return merged
+        except Exception as e:
+            print(f"Error getting distinct subcategories: {str(e)}")
+            return list(self.DEFAULT_SUBCATEGORIES)
+
+    def get_user_distinct_payment_details(self, user_id, limit=50):
+        """Return user-specific payment details: Allocation banks + seeded/custom user cards + user's expense payment_details."""
+        try:
+            self._ensure_connection()
+            cursor = self.conn.cursor()
+            seen = set()
+            merged = []
+
+            def _add(val):
+                c = (val or "").strip()
+                if c and c.lower() not in seen:
+                    seen.add(c.lower())
+                    merged.append(c)
+
+            # 1. User's banks used in Allocations tab
+            self._execute(
+                cursor,
+                """SELECT DISTINCT COALESCE(NULLIF(TRIM(a.bank_name), ''), b.name) AS bank_label
+                   FROM allocations a
+                   LEFT JOIN banks b ON a.bank_id = b.id
+                   WHERE a.user_id = ?
+                     AND COALESCE(NULLIF(TRIM(a.bank_name), ''), b.name) IS NOT NULL
+                   ORDER BY bank_label ASC""",
+                (user_id,),
+            )
+            for r in cursor.fetchall():
+                _add(r['bank_label'] if isinstance(r, dict) else r[0])
+
+            # 2. User-specific seeded + custom payment details
+            self._execute(
+                cursor,
+                "SELECT detail_name FROM user_payment_details WHERE user_id = ? ORDER BY id ASC",
+                (user_id,),
+            )
+            for r in cursor.fetchall():
+                _add(r['detail_name'] if isinstance(r, dict) else r[0])
+
+            # Also check email-based seed in case user registered after init
+            self._execute(cursor, "SELECT email FROM users WHERE id = ?", (user_id,))
+            u_row = cursor.fetchone()
+            if u_row:
+                email = (u_row['email'] if isinstance(u_row, dict) else u_row[0] or "").strip().lower()
+                for card in self.USER_SEED_PAYMENT_DETAILS.get(email, []):
+                    _add(card)
+
+            # 3. User's own historical expense payment_details
             self._execute(
                 cursor,
                 """SELECT payment_details
@@ -2898,10 +3132,12 @@ class MultiUserDB:
                    GROUP BY payment_details
                    ORDER BY MAX(id) DESC
                    LIMIT ?""",
-                (user_id, limit)
+                (user_id, limit),
             )
-            rows = cursor.fetchall()
-            return [r['payment_details'] if isinstance(r, dict) else r[0] for r in rows]
+            for r in cursor.fetchall():
+                _add(r['payment_details'] if isinstance(r, dict) else r[0])
+
+            return merged[:limit] if limit else merged
         except Exception as e:
             print(f"Error getting distinct payment_details: {str(e)}")
             return []
@@ -2932,6 +3168,10 @@ class MultiUserDB:
                 (user_id, date_str, category, subcategory, float(amount), comment, year, month, payment_mode, payment_details, spend_type)
             )
             self.conn.commit()
+            if subcategory and str(subcategory).strip():
+                self.ensure_global_subcategory(str(subcategory).strip(), user_id)
+            if payment_details and str(payment_details).strip():
+                self.ensure_user_payment_detail(user_id, str(payment_details).strip())
             self.recalculate_allocation_spent(user_id, category, year, month)
             return True
         except Exception as e:

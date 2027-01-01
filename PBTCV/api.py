@@ -1995,28 +1995,15 @@ def delete_user(
 
 @app.get("/api/expenses/subcategories/{user_id}")
 def get_expense_subcategories(user_id: int, current_user: dict = Depends(verify_jwt_token)):
-    """Return default subcategories merged with user's custom saved subcategories."""
-    defaults = [
-        "Investment", "Food - Online", "Food - Hotel",
-        "Grocery - Online", "Grocery - Offline", "School Fee",
-        "Extra-Curricular", "Co-Curricular", "House Rent",
-        "Maintenance", "Vehicle", "Gadgets", "Others",
-    ]
-    custom = db.get_user_distinct_subcategories(user_id) or []
-    seen = set()
-    merged = []
-    for sub in defaults + list(custom):
-        cleaned = (sub or "").strip()
-        if cleaned and cleaned.lower() not in seen:
-            seen.add(cleaned.lower())
-            merged.append(cleaned)
-    return {"status": "success", "data": merged}
+    """Return global pre-seeded subcategories merged with custom subcategories added by any user."""
+    items = db.get_user_distinct_subcategories(user_id) or list(db.DEFAULT_SUBCATEGORIES)
+    return {"status": "success", "data": items}
 
 
 @app.get("/api/expenses/payment-details/{user_id}")
 def get_expense_payment_details(user_id: int, current_user: dict = Depends(verify_jwt_token)):
-    """Return user's distinct saved payment details."""
-    saved = db.get_user_distinct_payment_details(user_id, limit=50) or []
+    """Return user's distinct saved payment details (allocation banks + user-specific cards + history)."""
+    saved = db.get_user_distinct_payment_details(user_id, limit=100) or []
     seen = set()
     merged = []
     for item in saved:

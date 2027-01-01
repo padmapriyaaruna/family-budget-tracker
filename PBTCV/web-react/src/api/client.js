@@ -42,9 +42,10 @@ export const MONTH_NAMES = [
 ];
 
 export const DEFAULT_SUBCATEGORIES = [
-  'Investment', 'Food - Online', 'Food - Hotel', 'Grocery - Online',
-  'Grocery - Offline', 'School Fee', 'Extra-Curricular', 'Co-Curricular',
-  'House Rent', 'Maintenance', 'Vehicle', 'Gadgets', 'Others',
+  'Investment', 'School Fee', 'Rent', 'Maintenance',
+  'Grocery - Online', 'Grocery - Offline', 'Food - Online', 'Food - Offline',
+  'Shopping - Online', 'Shopping - Offline', 'Mobile', 'OTT',
+  'Electricity', 'Internet', 'Others', 'Miscalaneous',
 ];
 
 export const PAYMENT_MODES = ['UPI', 'Credit Card', 'Debit Card', 'Netbanking', 'Cash'];

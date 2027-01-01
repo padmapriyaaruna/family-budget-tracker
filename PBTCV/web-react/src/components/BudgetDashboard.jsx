@@ -364,6 +364,8 @@ export default function BudgetDashboard({ user, onLogout, onOpenSplitEx, onSwitc
       });
       setExpAmt('');
       setExpComment('');
+      if (expSubcat === CUSTOM_SUBCAT && finalSub) setExpSubcat(finalSub);
+      if (expPayDetails === CUSTOM_PD && finalPd) setExpPayDetails(finalPd);
       setExpCustomSubcat('');
       setExpCustomPd('');
       notify('Expense added!');
