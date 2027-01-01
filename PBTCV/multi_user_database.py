@@ -74,10 +74,13 @@ class MultiUserDB:
         """Ensure database connection is alive, reconnect if needed"""
         if self.use_postgres:
             try:
+                # Recover cleanly if a previous query left the PG transaction aborted
+                if getattr(self.conn, "info", None) and self.conn.info.transaction_status == 3:
+                    self.conn.rollback()
                 cursor = self.conn.cursor()
                 cursor.execute('SELECT 1')
                 cursor.close()
-            except:
+            except Exception:
                 print("Connection lost, reconnecting...")
                 import psycopg2
                 from psycopg2.extras import RealDictCursor
@@ -606,38 +609,30 @@ class MultiUserDB:
         try:
             # Ensure connection is alive
             self._ensure_connection()
-            
+
+            clean_email = (email or "").strip()
             cursor = self.conn.cursor()
             password_hash = self._hash_password(password)
-            
-            print(f"DEBUG: Authenticating user: {email}")
-            print(f"DEBUG: Password hash: {password_hash}")
-            
+
             self._execute(cursor, '''
                 SELECT id, household_id, email, full_name, role, relationship, is_active
                 FROM users
-                WHERE email = ? AND password_hash = ?
-            ''', (email, password_hash))
-            
+                WHERE LOWER(email) = LOWER(?) AND password_hash = ?
+            ''', (clean_email, password_hash))
+
             user = cursor.fetchone()
-            
-            print(f"DEBUG: Query result: {user}")
-            
+
             if user:
-                print(f"DEBUG: User found - is_active: {user['is_active']} (type: {type(user['is_active'])})")
                 if user['is_active']:
-                    print(f"DEBUG: User is active, authentication successful")
                     return (True, dict(user))
-                else:
-                    print(f"DEBUG: User is inactive")
-                    return (False, None)
-            else:
-                print(f"DEBUG: No user found with email and password")
                 return (False, None)
+            return (False, None)
         except Exception as e:
             print(f"Authentication error: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
             return (False, None)
     
     def generate_invite_token(self):

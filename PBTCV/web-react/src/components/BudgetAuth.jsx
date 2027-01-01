@@ -44,7 +44,11 @@ export default function BudgetAuth({ onLogin, onOpenSplitEx, sessionNotice = '',
         onLogin(res.data.data.user);
       }
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid email/username or password.');
+      if (!err.response || err.response.status >= 500) {
+        setError('Server is waking up or temporarily unavailable. Please try again in a few seconds.');
+      } else {
+        setError(err.response?.data?.detail || 'Invalid email or password.');
+      }
     } finally {
       setLoading(false);
     }
